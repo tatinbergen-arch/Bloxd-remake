@@ -19,6 +19,7 @@ import { Network } from './network.js';
 import { AudioEngine } from './audio.js';
 import { Physics } from './physics.js';
 import { Inventory, RECIPES, isCollectible } from './inventory.js';
+import { getItem, isToolKey, TOOL_KEYS, TIERS, itemIconSVG } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
 import { MobManager } from './mobs.js';
 
@@ -192,6 +193,11 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get mobs() { return mobManager; },
   get diorama() { return diorama; },
   selectSlot,
+  get selectedTool() { return selectedToolKey; },
+  get activeTool() { return activeTool(); },
+  selectTool,
+  addItem: (key, n) => { inventory.itemAdd(key, n || 1); renderToolBelt(); },
+  removeItem: (key, n) => { inventory.itemRemove(key, n || 1); renderToolBelt(); },
   get crack() { return crack; },
   get restoredFromSave() { return restoredFromSave; },
   get network() { return network; },
@@ -308,6 +314,68 @@ function selectSlot(i) {
   showBlockName();
 }
 
+// ---------------------------------------------------------------------------
+// Tool belt (Piece G): manual tool selection. Tools are picked here (click)
+// or cycled with Q — the selected tool is what mining uses (speed + which
+// ores you can break). Tools are permanent (no durability). Creative owns
+// every tool, so its belt always shows the full set.
+// ---------------------------------------------------------------------------
+const toolBeltEl = document.getElementById('tool-belt');
+let selectedToolKey = null; // tool key selected for mining; null = bare hands
+
+// Tools the belt shows: creative = all 9; survival = owned ones (count > 0).
+function toolBeltEntries() {
+  if (gameMode === 'creative') return TOOL_KEYS;
+  return TOOL_KEYS.filter((k) => inventory.itemGet(k) > 0);
+}
+
+// The tool mining actually uses right now: the selected one, if it's a real
+// tool the player owns (creative: always). null = bare hands.
+function activeTool() {
+  if (!selectedToolKey) return null;
+  const def = getItem(selectedToolKey);
+  if (!def || def.kind !== 'tool') return null;
+  if (gameMode === 'creative') return def;
+  return inventory.itemGet(selectedToolKey) > 0 ? def : null;
+}
+
+function renderToolBelt() {
+  const entries = toolBeltEntries();
+  // The selection must stay valid (e.g. after a world switch).
+  if (selectedToolKey && !entries.includes(selectedToolKey)) selectedToolKey = null;
+  toolBeltEl.innerHTML = '';
+  toolBeltEl.classList.toggle('has-tools', entries.length > 0);
+  for (const key of entries) {
+    const def = getItem(key);
+    const slot = document.createElement('div');
+    slot.className = 'tool-slot' + (selectedToolKey === key ? ' selected' : '');
+    slot.title = `${def.name} — ${TIERS[def.tier]} tier${gameMode === 'creative' ? '' : ` (×${inventory.itemGet(key)})`}`;
+    slot.innerHTML = itemIconSVG(key);
+    if (gameMode !== 'creative') {
+      const count = document.createElement('span');
+      count.className = 'count';
+      count.textContent = String(inventory.itemGet(key));
+      slot.appendChild(count);
+    }
+    slot.addEventListener('click', () => selectTool(selectedToolKey === key ? null : key));
+    toolBeltEl.appendChild(slot);
+  }
+  // Active-tool label so the player always knows what mining will use.
+  const label = document.createElement('span');
+  label.id = 'tool-name';
+  const at = activeTool();
+  label.textContent = at ? `${at.name}` : 'Hands';
+  toolBeltEl.appendChild(label);
+}
+
+function selectTool(key) {
+  selectedToolKey = key;
+  renderToolBelt();
+}
+
+// (The tool belt's first render happens further down, once the inventory has
+// been restored from the save — it needs the owned-tool counts.)
+
 // (The hotbar's first render happens further down, once the inventory and
 // its slot order have been restored from the save — the count badges need it.)
 
@@ -349,11 +417,23 @@ if (save && save.seed === world.seed && save.inventory) {
 // Slot-grid order: restore the saved arrangement; saves from before the
 // slot grid existed (no invOrder) migrate to a name-sorted order.
 inventory.setOrder(save && save.seed === world.seed ? save.invOrder : []);
+// Items (tools & materials) + the selected tool (Piece G). Saves from before
+// tools existed simply have none — everything stays empty / hands.
+if (save && save.seed === world.seed && save.invItems) {
+  const restoredItems = Inventory.deserializeItems(save.invItems);
+  for (const [k, n] of restoredItems) inventory.items.set(k, n);
+}
+if (save && save.seed === world.seed && save.selTool && isToolKey(save.selTool)) {
+  if (gameMode === 'creative' || inventory.itemGet(save.selTool) > 0) {
+    selectedToolKey = save.selTool;
+  }
+}
 
-// First hotbar render — now that counts + slot order are restored, the
-// ×N / ∞ badges show the right numbers immediately.
+// First hotbar + tool-belt render — now that counts, slot order and owned
+// tools are restored, the badges and belt show the right state immediately.
 renderHotbar();
 showBlockName();
+renderToolBelt();
 
 // ---------------------------------------------------------------------------
 // Health & survival: hit points, drowning, fall damage, slow regen.
@@ -617,6 +697,19 @@ document.addEventListener('keydown', (e) => {
   if (idx >= 0 && idx < hotbarEntries().length) selectSlot(idx);
 });
 
+// Q cycles the selected tool: hands → tool 1 → tool 2 → … → hands.
+document.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 'q' || e.ctrlKey || e.metaKey) return;
+  if (state !== 'playing') return;
+  if (document.activeElement === chatInput) return;
+  const entries = toolBeltEntries();
+  if (entries.length === 0) return; // no tools — nothing to cycle
+  const cur = selectedToolKey ? entries.indexOf(selectedToolKey) : -1;
+  const next = cur + 1;
+  selectedToolKey = next >= entries.length ? null : entries[next]; // wrap to hands
+  renderToolBelt();
+});
+
 canvas.addEventListener('wheel', (e) => {
   if (state !== 'playing') return;
   selectSlot(selectedIndex + (e.deltaY > 0 ? 1 : -1));
@@ -792,7 +885,7 @@ function doSave(manual = false) {
   // saving would orphan a save key a future world could inherit.
   if (!worldsIndex.worlds.some((w) => w.id === activeWorld.id)) return;
   try {
-    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id);
+    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id, selectedToolKey);
     activeWorld.lastPlayed = Date.now();
     saveWorldsIndex(worldsIndex);
     if (manual) showToast('Game saved');

@@ -12,7 +12,7 @@ import { worldSaveKey } from './worlds.js';
 // generator are rejected by loadSave so terrain and saved edits stay compatible.
 const SAVE_VERSION = 2;
 
-export function saveGame(world, player, selectedIndex, inventory, health, worldId) {
+export function saveGame(world, player, selectedIndex, inventory, health, worldId, selTool) {
   const data = {
     version: SAVE_VERSION,
     savedAt: Date.now(),
@@ -30,6 +30,10 @@ export function saveGame(world, player, selectedIndex, inventory, health, worldI
     // Slot-grid order (list of block ids, one per grid slot). Optional on
     // load: saves from before the slot grid existed migrate to name-sorted.
     invOrder: inventory && inventory.serializeOrder ? inventory.serializeOrder() : [],
+    // Items (tools & materials) + the tool selected on the belt (Piece G).
+    // Optional on load: saves from before tools existed simply have none.
+    invItems: inventory && inventory.serializeItems ? inventory.serializeItems() : [],
+    selTool: selTool || null,
     health: health ? health.serialize() : null,
   };
   localStorage.setItem(worldSaveKey(worldId), JSON.stringify(data));

@@ -6,6 +6,7 @@
 // reason to exist; they persist with the save.
 
 import { AIR, WATER, WOOD, PLANKS, SAND, GLASS, TORCH, getBlock } from './blocks.js';
+import { getItem } from './items.js';
 
 // Recipes: consume `inputCount` of `input`, produce `outputCount` of `output`.
 export const RECIPES = [
@@ -24,6 +25,55 @@ export class Inventory {
   constructor() {
     this.counts = new Map(); // blockId -> amount collected
     this.order = [];         // blockId -> grid slot position (player-arranged)
+    this.items = new Map();  // itemKey -> amount (tools + materials; Piece G)
+  }
+
+  // --- Items (tools & materials) ------------------------------------------
+  // Items live in their own map keyed by string ('stick', 'wood_pickaxe', …).
+  // They have no slot order (the E-menu lists them in collection order) and
+  // are never placed in the world — tools are selected on the tool belt.
+
+  itemGet(key) {
+    return this.items.get(key) || 0;
+  }
+
+  itemAdd(key, n = 1) {
+    if (!getItem(key)) return; // unknown item — ignore
+    this.items.set(key, this.itemGet(key) + n);
+  }
+
+  itemHas(key, n) {
+    return this.itemGet(key) >= n;
+  }
+
+  itemRemove(key, n) {
+    const left = this.itemGet(key) - n;
+    if (left <= 0) this.items.delete(key);
+    else this.items.set(key, left);
+  }
+
+  // Items the player actually owns (count > 0), in collection order.
+  ownedItems() {
+    return [...this.items.entries()]
+      .filter(([, n]) => n > 0)
+      .map(([key]) => key);
+  }
+
+  serializeItems() {
+    return [...this.items.entries()].filter(([, n]) => n > 0);
+  }
+
+  static deserializeItems(entries) {
+    const m = new Map();
+    if (Array.isArray(entries)) {
+      for (const [k, n] of entries) {
+        const cnt = Number(n);
+        if (getItem(k) && Number.isFinite(cnt) && cnt > 0) {
+          m.set(k, Math.min(Math.floor(cnt), 999999));
+        }
+      }
+    }
+    return m;
   }
 
   get(id) {

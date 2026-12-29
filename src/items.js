@@ -1,0 +1,107 @@
+// Items: the non-block things — materials and tools.
+//
+// Tools are the heart of the tool-tier system: each tool has a type
+// (pickaxe / axe / shovel) and a tier (wood → stone → iron). Mining with the
+// selected tool that matches a block's category is faster, and some ores can
+// only be mined with a tool of a sufficient tier. Tools are picked manually:
+// click a slot on the tool belt (above the hotbar) or press Q to cycle.
+// No durability — tools are permanent once crafted.
+//
+// Icons are generated procedurally as inline SVG (no external assets).
+
+import { STONE, COAL_ORE, IRON_ORE, GOLD_ORE, WOOD, PLANKS, GRASS, DIRT, SAND } from './blocks.js';
+
+// Tier names, indexed by tier number (0 = hand / bare hands).
+export const TIERS = ['Hand', 'Wooden', 'Stone', 'Iron'];
+
+// Mining-speed multiplier when the selected tool's type matches the block's
+// category. Indexed by tier; bare hands are always 1.
+export const TIER_SPEED = [1, 2, 4, 8];
+
+// Tool-head colour per tier (hand grey, wood brown, stone grey, iron silver).
+export const TIER_COLORS = [0x9a9a9a, 0xb8945f, 0x8d8d8d, 0xd8d8e0];
+
+const HANDLE = '#7a5230'; // wooden handle colour for every tool
+
+// Item registry. Keys are strings; `kind` is 'material' or 'tool'.
+export const ITEMS = {
+  stick:         { key: 'stick',         name: 'Stick',         kind: 'material', color: 0x8a5a33 },
+  iron_ingot:    { key: 'iron_ingot',    name: 'Iron Ingot',    kind: 'material', color: 0xd8d8e0 },
+  wood_pickaxe:  { key: 'wood_pickaxe',  name: 'Wooden Pickaxe', kind: 'tool', type: 'pickaxe', tier: 1, color: TIER_COLORS[1] },
+  stone_pickaxe: { key: 'stone_pickaxe', name: 'Stone Pickaxe',  kind: 'tool', type: 'pickaxe', tier: 2, color: TIER_COLORS[2] },
+  iron_pickaxe:  { key: 'iron_pickaxe',  name: 'Iron Pickaxe',   kind: 'tool', type: 'pickaxe', tier: 3, color: TIER_COLORS[3] },
+  wood_axe:      { key: 'wood_axe',      name: 'Wooden Axe',     kind: 'tool', type: 'axe', tier: 1, color: TIER_COLORS[1] },
+  stone_axe:     { key: 'stone_axe',     name: 'Stone Axe',      kind: 'tool', type: 'axe', tier: 2, color: TIER_COLORS[2] },
+  iron_axe:      { key: 'iron_axe',      name: 'Iron Axe',       kind: 'tool', type: 'axe', tier: 3, color: TIER_COLORS[3] },
+  wood_shovel:   { key: 'wood_shovel',   name: 'Wooden Shovel',  kind: 'tool', type: 'shovel', tier: 1, color: TIER_COLORS[1] },
+  stone_shovel:  { key: 'stone_shovel',  name: 'Stone Shovel',   kind: 'tool', type: 'shovel', tier: 2, color: TIER_COLORS[2] },
+  iron_shovel:   { key: 'iron_shovel',   name: 'Iron Shovel',    kind: 'tool', type: 'shovel', tier: 3, color: TIER_COLORS[3] },
+};
+
+// Every tool key, in registry order (this is the tool-belt order).
+export const TOOL_KEYS = Object.keys(ITEMS).filter((k) => ITEMS[k].kind === 'tool');
+
+export function getItem(key) {
+  return ITEMS[key] || null;
+}
+
+export function isToolKey(key) {
+  const d = ITEMS[key];
+  return !!d && d.kind === 'tool';
+}
+
+// Which tool type is "correct" for a block. Blocks without an entry are
+// fine to mine with bare hands (leaves, torches, glass, plants, …).
+export const BLOCK_TOOL_CATEGORY = {
+  [STONE]: 'pickaxe', [COAL_ORE]: 'pickaxe', [IRON_ORE]: 'pickaxe', [GOLD_ORE]: 'pickaxe',
+  [WOOD]: 'axe', [PLANKS]: 'axe',
+  [GRASS]: 'shovel', [DIRT]: 'shovel', [SAND]: 'shovel',
+};
+
+// Minimum tool tier required to collect a block (missing = 0, hands OK).
+// Iron ore needs a stone pickaxe or better; gold ore needs an iron pickaxe.
+export const BLOCK_MIN_TIER = {
+  [IRON_ORE]: 2,
+  [GOLD_ORE]: 3,
+};
+
+// --- Procedural icons (inline SVG) ----------------------------------------
+
+function toolSVG(type, head) {
+  let shape;
+  if (type === 'pickaxe') {
+    // Curved head band across the top + straight handle down the middle.
+    shape = `<path d="M1 6 Q8 0 15 6 L13.5 7.5 Q8 2.5 2.5 7.5 Z" fill="${head}"/>`
+      + `<rect x="7" y="4" width="2" height="11" rx="0.6" fill="${HANDLE}"/>`;
+  } else if (type === 'axe') {
+    // Blade blob on the upper left + slanted handle.
+    shape = `<path d="M3 3 Q9 0 12 4 Q13 7.5 8.5 8.5 L5 6.5 Z" fill="${head}"/>`
+      + `<polygon points="6.2,6 8.2,5 11,14.5 9,15" fill="${HANDLE}"/>`;
+  } else { // shovel
+    // Scoop on top + straight handle.
+    shape = `<path d="M5.5 1 L10.5 1 L11.5 5 Q8 8.5 4.5 5 Z" fill="${head}"/>`
+      + `<rect x="7" y="5" width="2" height="10" rx="0.6" fill="${HANDLE}"/>`;
+  }
+  return `<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${shape}</svg>`;
+}
+
+function materialSVG(key) {
+  if (key === 'stick') {
+    return '<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+      + '<polygon points="4.5,13.5 6.5,14.5 11.5,2.5 9.5,1.5" fill="#8a5a33"/></svg>';
+  }
+  // iron_ingot: two-tone trapezoid (top face lighter).
+  return '<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+    + '<path d="M3.5 11 L5.5 6 L10.5 6 L12.5 11 Z" fill="#c8c8d0"/>'
+    + '<path d="M5.5 6 L10.5 6 L11.5 8 L4.5 8 Z" fill="#ececf2"/></svg>';
+}
+
+// SVG markup for an item icon (tool or material). '' for unknown keys.
+export function itemIconSVG(key) {
+  const def = ITEMS[key];
+  if (!def) return '';
+  if (def.kind === 'tool') {
+    return toolSVG(def.type, '#' + def.color.toString(16).padStart(6, '0'));
+  }
+  return materialSVG(key);
+}
