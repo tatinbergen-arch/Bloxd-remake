@@ -204,18 +204,11 @@ export class Player {
     const beforeX = this.position.x, beforeZ = this.position.z;
     const vyBefore = this.velocity.y;
 
-    // X
-    this.position.x += this.velocity.x * dt;
-    if (this._collides()) {
-      this.position.x -= this.velocity.x * dt;
-      this.velocity.x = 0;
-    }
-    // Z
-    this.position.z += this.velocity.z * dt;
-    if (this._collides()) {
-      this.position.z -= this.velocity.z * dt;
-      this.velocity.z = 0;
-    }
+    // Horizontal movement, one axis at a time. Walking into a 1-block step
+    // while grounded climbs it automatically (Minecraft-style auto-step).
+    this._moveHorizontal('x', this.velocity.x * dt);
+    this._moveHorizontal('z', this.velocity.z * dt);
+
     // Y
     this.position.y += this.velocity.y * dt;
     if (this._collides()) {
@@ -273,6 +266,27 @@ export class Player {
       Math.floor(this.position.x), Math.floor(this.position.y + 0.4), Math.floor(this.position.z)) === WATER;
     if (inWater && !this._inWater && vyBefore < -1) a.splash();
     this._inWater = inWater;
+  }
+
+  // Move along one horizontal axis. If the move is blocked and the player was
+  // grounded last frame (and is not jumping upward), try climbing a 1-block
+  // step: lift the feet by one block and re-test the collision. If the raised
+  // position is clear the step is taken; otherwise the move is cancelled as
+  // usual. Taller walls still block — only single-block steps auto-climb.
+  _moveHorizontal(axis, delta) {
+    if (delta === 0) return;
+    const prev = this.position[axis];
+    this.position[axis] += delta;
+    if (!this._collides()) return;
+
+    if (this._wasOnGround && this.velocity.y <= 0.01) {
+      const yBefore = this.position.y;
+      this.position.y = yBefore + 1;
+      if (!this._collides()) return; // climbed the step
+      this.position.y = yBefore;
+    }
+    this.position[axis] = prev;
+    this.velocity[axis] = 0;
   }
 
   _collides() {

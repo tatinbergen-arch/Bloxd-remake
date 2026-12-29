@@ -735,8 +735,13 @@ let lastDaylight = 1; // refreshed each frame from the sky system
 
 let breaking = null; // { x, y, z, progress } while LMB is held on a block
 let lmbDown = false;
+let streakPending = false; // a block broke while LMB stayed held — pick up the
+                           // next target as soon as the raycast refreshes
 
-function startBreaking() {
+// Validate the current crosshair target and start breaking it. Shared by
+// fresh clicks (mousedown), crosshair sweeps onto a new block, and streak
+// continuation after a block breaks while LMB stays held.
+function beginBreaking() {
   if (!target) return;
   const id = world.getBlock(target.x, target.y, target.z);
   if (getBlock(id).unbreakable) return;
@@ -780,21 +785,29 @@ function miningSpeed(id) {
 
 function cancelBreaking() {
   breaking = null;
+  streakPending = false;
   crack.hide();
 }
 
 function updateBreaking(dt) {
+  // Streak mining: a block just broke while the mouse stayed held. The
+  // raycast refreshed this frame (updateTarget runs before this) — pick the
+  // next target up immediately so mining flows block-to-block without
+  // re-clicking. Gated ores still stop the streak (with the usual toast).
+  if (streakPending) {
+    streakPending = false;
+    if (lmbDown && !breaking) beginBreaking();
+  }
   if (!lmbDown || !breaking) {
     if (breaking) cancelBreaking();
     return;
   }
-  // Crosshair moved onto a different block? Restart progress on the new one.
+  // Crosshair moved onto a different block? Restart progress on the new one
+  // (full validation — a sweep onto gated ore stops with the same toast a
+  // fresh click would show).
   if (!target || target.x !== breaking.x || target.y !== breaking.y || target.z !== breaking.z) {
-    if (target && !getBlock(world.getBlock(target.x, target.y, target.z)).unbreakable) {
-      breaking = { x: target.x, y: target.y, z: target.z, progress: 0, stage: -1 };
-    } else {
-      cancelBreaking();
-    }
+    cancelBreaking();
+    beginBreaking();
     return;
   }
   const id = world.getBlock(breaking.x, breaking.y, breaking.z);
@@ -806,6 +819,9 @@ function updateBreaking(dt) {
     particles.burst(breaking.x, breaking.y, breaking.z, getBlock(id).color);
     audio.breakBlock(id);
     cancelBreaking();
+    // Streak mining: mouse still held → continue onto the next block under
+    // the crosshair (picked up next frame, once the raycast refreshes).
+    if (lmbDown) streakPending = true;
   } else {
     // Dig tick synced to the 8-stage crack animation.
     const stage = Math.min(7, Math.floor(breaking.progress * 8));
@@ -869,7 +885,7 @@ canvas.addEventListener('mousedown', (e) => {
       return;
     }
     lmbDown = true;
-    startBreaking();
+    beginBreaking();
   } else if (e.button === 2) {
     placeBlock();
   }
