@@ -23,6 +23,7 @@ export function isCollectible(id) {
 export class Inventory {
   constructor() {
     this.counts = new Map(); // blockId -> amount collected
+    this.order = [];         // blockId -> grid slot position (player-arranged)
   }
 
   get(id) {
@@ -32,6 +33,12 @@ export class Inventory {
   add(id, n = 1) {
     if (!isCollectible(id)) return;
     this.counts.set(id, this.get(id) + n);
+    this.ensureInOrder(id); // a newly collected type gets a slot at the end
+  }
+
+  // Make sure `id` has a grid slot; append at the end if it doesn't.
+  ensureInOrder(id) {
+    if (!this.order.includes(id)) this.order.push(id);
   }
 
   has(id, n) {
@@ -42,6 +49,68 @@ export class Inventory {
     const left = this.get(id) - n;
     if (left <= 0) this.counts.delete(id);
     else this.counts.set(id, left);
+    // NOTE: the slot stays in `order` as an empty cell — mining the type
+    // again puts it back where it was (position memory, like real slots).
+  }
+
+  // --- Slot order (slot-grid inventory UI) -------------------------------
+
+  // Restore a saved order: keep valid, unique block ids; drop anything
+  // unknown (air/water/removed ids); then append any collected types that
+  // aren't listed (name-sorted, so pre-slot-grid saves migrate cleanly).
+  setOrder(entries) {
+    const seen = new Set();
+    this.order = [];
+    if (Array.isArray(entries)) {
+      for (const e of entries) {
+        const id = Number(e);
+        if (!Number.isInteger(id) || seen.has(id)) continue;
+        const def = getBlock(id);
+        if (def.id !== id || id === AIR || id === WATER) continue;
+        seen.add(id);
+        this.order.push(id);
+      }
+    }
+    this.normalizeOrder();
+  }
+
+  // Drop duplicate/invalid entries and append collected types missing
+  // from the order.
+  normalizeOrder() {
+    const seen = new Set();
+    this.order = this.order.filter((id) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    const missing = [...this.counts.keys()]
+      .filter((id) => !seen.has(id))
+      .sort((a, b) => getBlock(a).name.localeCompare(getBlock(b).name));
+    this.order.push(...missing);
+  }
+
+  // Swap the grid positions of two block types (click-to-move in the UI).
+  swapSlots(idA, idB) {
+    const a = this.order.indexOf(idA);
+    const b = this.order.indexOf(idB);
+    if (a < 0 || b < 0 || a === b) return false;
+    [this.order[a], this.order[b]] = [this.order[b], this.order[a]];
+    return true;
+  }
+
+  // Tidy button: sort the grid alphabetically by block name.
+  sortByName() {
+    this.order.sort((a, b) => getBlock(a).name.localeCompare(getBlock(b).name));
+  }
+
+  // Grid entries in slot order: { id, count } for every type with a slot
+  // (count 0 = empty cell the player kept a position for).
+  orderedEntries() {
+    return this.order.map((id) => ({ id, count: this.get(id) }));
+  }
+
+  serializeOrder() {
+    return [...this.order];
   }
 
   // Try to craft a recipe. Returns true if it happened.

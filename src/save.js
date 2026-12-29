@@ -27,6 +27,9 @@ export function saveGame(world, player, selectedIndex, inventory, health, worldI
     },
     selectedIndex,
     inventory: inventory ? inventory.serialize() : [],
+    // Slot-grid order (list of block ids, one per grid slot). Optional on
+    // load: saves from before the slot grid existed migrate to name-sorted.
+    invOrder: inventory && inventory.serializeOrder ? inventory.serializeOrder() : [],
     health: health ? health.serialize() : null,
   };
   localStorage.setItem(worldSaveKey(worldId), JSON.stringify(data));

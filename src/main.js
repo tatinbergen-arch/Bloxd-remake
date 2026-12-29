@@ -252,16 +252,40 @@ function renderHotbar() {
     const b = getBlock(id);
     const slot = document.createElement('div');
     slot.className = 'slot' + (i === selectedIndex ? ' selected' : '');
+    slot.title = b.name;
     const num = document.createElement('span');
     num.className = 'num';
     num.textContent = i + 1;
     const swatch = document.createElement('span');
     swatch.className = 'swatch';
     swatch.style.background = '#' + b.color.toString(16).padStart(6, '0');
+    const count = document.createElement('span');
+    count.className = 'count'; // ×N (survival) / ∞ (creative) — see refreshHotbarCounts
     slot.appendChild(num);
     slot.appendChild(swatch);
+    slot.appendChild(count);
     slot.addEventListener('click', () => selectSlot(i));
     hotbarEl.appendChild(slot);
+  });
+  refreshHotbarCounts();
+}
+
+// Update the hotbar count badges. Counts change when mining (collect),
+// placing (survival consumption) and crafting — each of those calls this
+// so the HUD always shows how much of each block you actually have.
+function refreshHotbarCounts() {
+  const badges = hotbarEl.querySelectorAll('.slot .count');
+  placeableBlocks.forEach((id, i) => {
+    const el = badges[i];
+    if (!el) return;
+    if (gameMode === 'creative') {
+      el.textContent = '∞';
+      el.classList.remove('zero');
+    } else {
+      const n = inventory.get(id);
+      el.textContent = '×' + n;
+      el.classList.toggle('zero', n === 0);
+    }
   });
 }
 
@@ -278,8 +302,8 @@ function selectSlot(i) {
   showBlockName();
 }
 
-renderHotbar();
-showBlockName();
+// (The hotbar's first render happens further down, once the inventory and
+// its slot order have been restored from the save — the count badges need it.)
 
 // ---------------------------------------------------------------------------
 // Restore a previous save (if any): block edits + player state.
@@ -304,8 +328,7 @@ if (save && save.seed === world.seed) {
   }
   if (Number.isInteger(save.selectedIndex) &&
       save.selectedIndex >= 0 && save.selectedIndex < placeableBlocks.length) {
-    selectedIndex = save.selectedIndex;
-    renderHotbar();
+    selectedIndex = save.selectedIndex; // hotbar renders below, after inventory restore
   }
 }
 
@@ -317,6 +340,14 @@ if (save && save.seed === world.seed && save.inventory) {
   const restored = Inventory.deserialize(save.inventory);
   for (const [id, n] of restored.counts) inventory.counts.set(id, n);
 }
+// Slot-grid order: restore the saved arrangement; saves from before the
+// slot grid existed (no invOrder) migrate to a name-sorted order.
+inventory.setOrder(save && save.seed === world.seed ? save.invOrder : []);
+
+// First hotbar render — now that counts + slot order are restored, the
+// ×N / ∞ badges show the right numbers immediately.
+renderHotbar();
+showBlockName();
 
 // ---------------------------------------------------------------------------
 // Health & survival: hit points, drowning, fall damage, slow regen.
@@ -629,7 +660,7 @@ function updateBreaking(dt) {
   if (breaking.progress >= 1) {
     world.setBlock(breaking.x, breaking.y, breaking.z, AIR, true); // record: player edit
     network.sendEdit(breaking.x, breaking.y, breaking.z, AIR);
-    if (isCollectible(id)) inventory.add(id); // mining collects the block
+    if (isCollectible(id)) { inventory.add(id); refreshHotbarCounts(); } // mining collects the block
     particles.burst(breaking.x, breaking.y, breaking.z, getBlock(id).color);
     audio.breakBlock(id);
     cancelBreaking();
@@ -674,7 +705,7 @@ function placeBlock(t = target) {
   }
 
   world.setBlock(px, py, pz, selId, true); // record: player edit
-  if (gameMode === 'survival') inventory.remove(selId, 1);
+  if (gameMode === 'survival') { inventory.remove(selId, 1); refreshHotbarCounts(); }
   network.sendEdit(px, py, pz, selId);
   audio.place(selId);
 }
@@ -1122,7 +1153,13 @@ document.getElementById('btn-quit').addEventListener('click', () => setState('me
 // ---------------------------------------------------------------------------
 const invGridEl = document.getElementById('inv-grid');
 const invSummaryEl = document.getElementById('inv-summary');
+const invHintEl = document.getElementById('inv-hint');
 const craftListEl = document.getElementById('craft-list');
+
+// Slot-grid interaction state: the block id currently "held" for a swap.
+// null = nothing held. Clicking a slot picks it up; clicking another slot
+// swaps their positions; clicking the held slot again (or Esc) cancels.
+let pickedId = null;
 
 function swatchFor(def) {
   const sw = document.createElement('div');
@@ -1131,36 +1168,73 @@ function swatchFor(def) {
   return sw;
 }
 
+function onInvSlotClick(id) {
+  if (pickedId === null) {
+    if (inventory.get(id) <= 0) return; // empty slot — nothing to pick up
+    pickedId = id;
+    renderInventory();
+    return;
+  }
+  if (pickedId === id) { // clicked the held slot again: put it down
+    pickedId = null;
+    renderInventory();
+    return;
+  }
+  // Swap the two slots' positions and persist the new arrangement.
+  if (inventory.swapSlots(pickedId, id)) {
+    audio.uiClick();
+    doSave(false);
+  }
+  pickedId = null;
+  renderInventory();
+}
+
 function renderInventory() {
   // Summary line: distinct types + total blocks collected.
   let total = 0;
   for (const n of inventory.counts.values()) total += n;
   invSummaryEl.textContent = `${inventory.distinctTypes()} types · ${total} blocks`;
 
-  // Grid of collected block types (sorted by name).
+  // Slot grid: one cell per slot in the player's order (types with a count
+  // of 0 keep their position as empty cells), padded to a full 9-wide
+  // rectangle. Click a slot to pick it up, click another to swap places.
   invGridEl.innerHTML = '';
-  const entries = [...inventory.counts.entries()]
-    .filter(([, n]) => n > 0)
-    .sort((a, b) => getBlock(a[0]).name.localeCompare(getBlock(b[0]).name));
+  const entries = inventory.orderedEntries();
   if (entries.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'inv-empty';
     empty.textContent = 'Nothing collected yet — mine some blocks!';
     invGridEl.appendChild(empty);
+  } else {
+    for (const { id, count } of entries) {
+      const def = getBlock(id);
+      const slot = document.createElement('div');
+      slot.className = 'inv-slot'
+        + (count <= 0 ? ' empty' : '')
+        + (pickedId === id ? ' picked' : '');
+      slot.title = count > 0 ? `${def.name} ×${count}` : `${def.name} (empty)`;
+      if (count > 0) {
+        const countEl = document.createElement('div');
+        countEl.className = 'count';
+        countEl.textContent = '×' + count;
+        slot.append(swatchFor(def), countEl);
+      }
+      slot.addEventListener('click', () => onInvSlotClick(id));
+      invGridEl.appendChild(slot);
+    }
+    // Pad to a multiple of 9 so the grid is a clean rectangle.
+    const pad = (9 - (entries.length % 9)) % 9;
+    for (let i = 0; i < pad; i++) {
+      const blank = document.createElement('div');
+      blank.className = 'inv-slot blank';
+      invGridEl.appendChild(blank);
+    }
   }
-  for (const [id, n] of entries) {
-    const def = getBlock(id);
-    const item = document.createElement('div');
-    item.className = 'inv-item';
-    const count = document.createElement('div');
-    count.className = 'count';
-    count.textContent = '×' + n;
-    const name = document.createElement('div');
-    name.className = 'name';
-    name.textContent = def.name;
-    item.append(swatchFor(def), count, name);
-    invGridEl.appendChild(item);
-  }
+
+  // Hint line: tells the player what a click will do right now.
+  invHintEl.textContent = pickedId !== null
+    ? `Picked up ${getBlock(pickedId).name} — click another slot to swap, click it again (or Esc) to cancel`
+    : 'Click a slot to pick it up, then click another slot to swap their places.';
 
   // Crafting recipes: enabled only when the inputs are available.
   craftListEl.innerHTML = '';
@@ -1183,6 +1257,7 @@ function renderInventory() {
       if (inventory.craft(recipe)) {
         audio.uiClick();
         showToast(`Crafted ${recipe.outputCount}× ${outDef.name}`);
+        refreshHotbarCounts(); // inputs consumed / output added
         renderInventory();
       }
     });
@@ -1194,6 +1269,7 @@ function renderInventory() {
 function openInventory() {
   if (state !== 'playing') return;
   inventoryOpen = true;
+  pickedId = null; // never reopen with a slot "held"
   renderInventory();
   setState('paused');
   audio.uiClick();
@@ -1210,6 +1286,15 @@ function closeInventory() {
 }
 
 document.getElementById('btn-inv-close').addEventListener('click', closeInventory);
+
+// Tidy button: sort the slot grid alphabetically by block name.
+document.getElementById('btn-inv-sort').addEventListener('click', () => {
+  inventory.sortByName();
+  pickedId = null;
+  audio.uiClick();
+  doSave(false); // persist the new arrangement
+  renderInventory();
+});
 
 // E toggles the inventory (while playing / while it is open).
 window.addEventListener('keydown', (e) => {
@@ -1300,12 +1385,18 @@ function respawn() {
 document.getElementById('btn-respawn').addEventListener('click', respawn);
 
 // Esc pauses / resumes. While a settings/help panel is open it closes that
-// panel first, and while the inventory is open it closes that. (While the
-// chat input is open it swallows Esc itself.)
+// panel first, and while the inventory is open it cancels a slot pick-up
+// first, then closes the inventory. (While the chat input is open it
+// swallows Esc itself.)
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (state === 'playing') pauseGame();
-  else if (state === 'paused') { if (inventoryOpen) closeInventory(); else resumeGame(); }
+  else if (state === 'paused') {
+    if (inventoryOpen) {
+      if (pickedId !== null) { pickedId = null; renderInventory(); } // cancel pick-up
+      else closeInventory();
+    } else resumeGame();
+  }
   else if (state === 'menu' && menuPanel !== 'main') showPanel('main');
 });
 
