@@ -133,26 +133,41 @@ than the initially loaded world"*
 
 Broken into pieces (build + verify each in the in-app browser):
 
-### Piece A — Create World screen (world customization)
-- New menu panel after clicking Play: world name, **seed input** (text or
-  number; blank = random), **game mode** selector:
-  - **Creative** (current behavior: unlimited placing, fly-ish? keep simple:
-    unlimited blocks, no damage)
-  - **Survival** (placing consumes inventory counts, mob damage on, fall/drown
-    damage on — most systems already exist, just gate them)
-  - (Optional later: Hardcore, Peaceful)
-- Persist the chosen world settings with the save.
+### Piece A — Create World screen (world customization) ✅ DONE & VERIFIED (2026-12-29)
+- ✅ `src/worlds.js` — world registry: multiple worlds, each with its own
+  seed/name/mode. Keys: `bloxd-remake-worlds-v1` (index) +
+  `bloxd-remake-world-save-<id>` (per-world save). Legacy save
+  (`bloxd-remake-save-v1`) auto-migrates into world #1 "Shared World"
+  (seed 1337, creative); the legacy key is kept as a read-only backup.
+- ✅ `hashSeed()`: blank → random; plain integer → used as-is; any text →
+  djb2 hash (same text = same world, Minecraft-style).
+- ✅ Create World panel (New World button): name, seed, Creative/Survival
+  toggle. Creating saves the current world, sets the new one active, and
+  **reloads the page** (the whole game rebuilds around the new seed — the
+  robust way to switch worlds).
+- ✅ Game modes: **Creative** = unlimited placing + `health.invulnerable`
+  (no damage at all); **Survival** = placing consumes inventory counts
+  (toast + block when empty) + fall/drown damage active.
+- ✅ Multiplayer seed guard: the server always generates seed 1337, so
+  clicking Multiplayer from a custom-seed world switches to the shared
+  world (creating it if needed), reloads, and auto-rejoins via the
+  `bloxd-remake-pending-multiplayer` flag.
+- ✅ World readout on the title screen + pause menu (`#world-info`,
+  `#pause-world-info`): "Name — seed N — Mode".
+- Verified: migration, world creation with text seed (deterministic hash),
+  survival consumption (3→1 after two placements, blocked when empty),
+  survival fall damage (14-block fall: 20→11 HP), creative invulnerability
+  (20→20) + unlimited placing, world switching, multiplayer auto-switch +
+  rejoin, 60 fps, zero console errors.
 
-### Piece B — Multi-world save slots
-- Currently ONE save slot (`bloxd-remake-save-v1`). A "world seed system"
-  implies a **world list**: each world = seed + game mode + its own edits
-  (mods) + its own inventory/health/position.
-- Suggest: `bloxd-remake-worlds-v1` = index of worlds; per-world data keyed
-  by id. Migrate the existing save into world slot 1.
-- The server's `world-data.json` currently holds edits for the ONE fixed
-  seed 1337 — multiplayer + custom seeds need thought: either
-  (a) server keys edits by seed, or (b) custom-seed worlds are
-  singleplayer-only for now. **Decide with the user before building B.**
+### Piece B — Multi-world save slots ✅ MOSTLY DONE via Piece A
+- The registry + per-world saves already exist. What's left:
+- **World list UI** (select/switch/delete worlds from the title screen) —
+  folded into Piece D below.
+- **Open question for the user**: custom-seed worlds are singleplayer-only
+  for now (multiplayer always uses the shared seed-1337 world). If they want
+  multiplayer on custom seeds, the server must key `world-data.json` edits
+  by seed — a server change.
 
 ### Piece C — Chunk streaming (go further than the initially loaded world)
 - Currently: only chunks within RENDER_RADIUS=4 generate at startup; the
@@ -163,14 +178,14 @@ Broken into pieces (build + verify each in the in-app browser):
   (geometry + light data), and make `generateArea`/`decorateArea` work
   incrementally. Trees/water decor must not double-place at chunk borders.
 - Lighting must follow: skylight/blocklight for newly generated chunks.
-- This is the biggest piece — do it after A, and test with long walks.
+- This is the biggest piece — do it next, and test with long walks.
 
 ### Piece D — Menu polish (Minecraft-style)
-- World list UI (from B), "Create New World" button, seed display,
-  game-mode badges, delete-world with confirm.
+- World list UI: list worlds (name, seed, mode, last played), click to
+  switch (same save+reload flow as New World), delete with confirm.
+- Seed readout, video settings (render distance — folds into Piece C).
 
-**Suggested order: A → C → B → D** (A is quick and visible; C is the heavy
-lift; B/D depend on both).
+**Status: A done. Next: C (chunk streaming), then D (world list UI).**
 
 ---
 
@@ -211,9 +226,8 @@ The assistant verifies programmatically in the **in-app browser** via
   re-adding = restore import + slot + input wiring (~15 min).
 - Hosting: Render selected (free, native WebSocket, reads `render.yaml`).
   Hosting prep is PAUSED — game isn't finished. `render.yaml` exists.
-- Git: `bloxd-remake` is NOT a git repo yet. `.gitignore` exists. Nothing
-  committed. **Consider `git init` + first commit at the start of the next
-  session** so there's a restore point before the big menu/world work.
+- Git: `bloxd-remake` IS a git repo now (initialized 2026-12-29). Commit
+  after each verified piece so there's always a restore point.
 
 ---
 
@@ -250,7 +264,8 @@ src/network.js      WebSocket client (offline-tolerant, opt-in connect)
 src/audio.js        AudioEngine — all sounds procedural (gun sounds dormant)
 src/effects.js      break cracks + particles
 src/settings.js     persisted settings (sensitivity, FOV, volume)
-src/save.js         save serialization helpers
+src/worlds.js       world registry (multi-world, seeds, modes, migration)
+src/save.js         save serialization (per-world keys)
 src/inventory.js    Inventory + RECIPES + isCollectible
 src/health.js       Health (hp, breath, regen, fall/drown damage)
 src/mobs.js         MobManager — passive Blop mobs

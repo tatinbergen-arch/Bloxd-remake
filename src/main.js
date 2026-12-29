@@ -5,6 +5,11 @@ import { raycastVoxel, BlockHighlight } from './raycast.js';
 import { CrackOverlay, ParticleBurst } from './effects.js';
 import { AIR, WATER, getBlock, getHardness, isSolid, isPlant, placeableBlocks } from './blocks.js';
 import { saveGame, loadSave } from './save.js';
+import {
+  loadWorldsIndex, saveWorldsIndex, getActiveWorld, findWorldBySeed,
+  createWorldEntry, setActiveWorld, hashSeed,
+  SHARED_WORLD_SEED, setPendingMultiplayer, takePendingMultiplayer,
+} from './worlds.js';
 import { createBlockTexture } from './textures.js';
 import { createSky, SKY_HORIZON } from './sky.js';
 import { createMenuDiorama } from './menudiorama.js';
@@ -57,9 +62,14 @@ scene.add(sun);
 const skySystem = createSky(scene, { hemi, sun });
 
 // ---------------------------------------------------------------------------
-// World
+// World — created from the active entry in the world registry (worlds.js).
+// Each world has its own seed and game mode; the registry migrates the old
+// single save into world #1 on first run.
 // ---------------------------------------------------------------------------
-const world = new World(1337);
+const worldsIndex = loadWorldsIndex();
+const activeWorld = getActiveWorld(worldsIndex);
+const gameMode = activeWorld && activeWorld.mode === 'survival' ? 'survival' : 'creative';
+const world = new World(activeWorld ? activeWorld.seed : SHARED_WORLD_SEED);
 const RENDER_RADIUS = 4; // chunks in each direction
 world.generateArea(RENDER_RADIUS);
 world.decorateArea(RENDER_RADIUS); // trees (after all chunks exist)
@@ -150,6 +160,9 @@ player.spawnAt(0.5, 0.5);
 // Debug handle (used for testing; harmless in production)
 window.__game = { player, world, camera, scene, renderer, blockTexture, skySystem, audio,
   get physics() { return physics; },
+  get activeWorld() { return activeWorld; },
+  get gameMode() { return gameMode; },
+  get worldsIndex() { return worldsIndex; },
   get inventory() { return inventory; },
   get health() { return health; },
   get openInventory() { return openInventory; },
@@ -257,7 +270,7 @@ showBlockName();
 const WORLD_MIN = -RENDER_RADIUS * CHUNK_SIZE + 1;
 const WORLD_MAX = (RENDER_RADIUS + 1) * CHUNK_SIZE - 2;
 
-const save = loadSave();
+const save = loadSave(activeWorld ? activeWorld.id : 1);
 let restoredFromSave = false;
 if (save && save.seed === world.seed) {
   world.applyMods(save.mods || []);
@@ -294,6 +307,8 @@ if (save && save.seed === world.seed && save.inventory) {
 // Health & survival: hit points, drowning, fall damage, slow regen.
 // ---------------------------------------------------------------------------
 const health = Health.deserialize(save && save.seed === world.seed ? save.health : null);
+// Creative worlds are peaceful: no damage source can hurt the player.
+health.invulnerable = gameMode !== 'survival';
 const SPAWN_POINT = { x: 0.5, z: 0.5 };
 
 // Fall damage: landing more than 3 blocks down hurts (water breaks the fall).
@@ -624,9 +639,19 @@ function placeBlock(t = target) {
   const overlapY = py + 1 > p.y && py < p.y + player.height;
   if (overlapX && overlapY && overlapZ) return;
 
-  world.setBlock(px, py, pz, selectedBlockId(), true); // record: player edit
-  network.sendEdit(px, py, pz, selectedBlockId());
-  audio.place(selectedBlockId());
+  // Survival: placing consumes one block from the inventory. Creative is
+  // unlimited (the counts still exist from mining, they just aren't spent).
+  if (gameMode === 'survival') {
+    if (!inventory.has(selId, 1)) {
+      showToast(`Out of ${getBlock(selId).name} — mine or craft more`);
+      return;
+    }
+  }
+
+  world.setBlock(px, py, pz, selId, true); // record: player edit
+  if (gameMode === 'survival') inventory.remove(selId, 1);
+  network.sendEdit(px, py, pz, selId);
+  audio.place(selId);
 }
 
 // Mouse buttons: hold LMB to break (progress + crack animation), RMB places.
@@ -694,7 +719,9 @@ function showToast(text) {
 
 function doSave(manual = false) {
   try {
-    saveGame(world, player, selectedIndex, inventory, health);
+    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id);
+    activeWorld.lastPlayed = Date.now();
+    saveWorldsIndex(worldsIndex);
     if (manual) showToast('Game saved');
   } catch (err) {
     // Storage full / unavailable — never crash the game over a save.
@@ -748,16 +775,32 @@ function updateMenuStatus() {
   }
 }
 
-// Switch which panel is visible on the title screen ('main' | 'settings' | 'help').
+// Switch which panel is visible on the title screen
+// ('main' | 'create' | 'settings' | 'help').
+const panelCreate = document.getElementById('panel-create');
 function showPanel(name) {
   menuPanel = name;
   audio.uiClick();
   panelMain.style.display = name === 'main' ? 'flex' : 'none';
+  panelCreate.style.display = name === 'create' ? 'flex' : 'none';
   panelSettings.style.display = name === 'settings' ? 'flex' : 'none';
   panelHelp.style.display = name === 'help' ? 'flex' : 'none';
-  const focusTarget = { main: 'btn-play', settings: 'btn-settings-back', help: 'btn-help-back' }[name];
+  const focusTarget = {
+    main: 'btn-play', create: 'btn-create-world',
+    settings: 'btn-settings-back', help: 'btn-help-back',
+  }[name];
   if (focusTarget) document.getElementById(focusTarget).focus();
 }
+
+// Active-world readout on the title screen + pause menu.
+const worldInfoEl = document.getElementById('world-info');
+const pauseWorldInfoEl = document.getElementById('pause-world-info');
+function renderWorldInfo() {
+  const text = `${activeWorld.name} — seed ${activeWorld.seed} — ${activeWorld.mode === 'survival' ? 'Survival' : 'Creative'}`;
+  if (worldInfoEl) worldInfoEl.textContent = text;
+  if (pauseWorldInfoEl) pauseWorldInfoEl.textContent = text;
+}
+renderWorldInfo();
 
 // Name entry: persisted locally, sent to the server on connect and on change.
 const nameInput = document.getElementById('player-name');
@@ -827,11 +870,62 @@ document.getElementById('btn-help').addEventListener('click', () => showPanel('h
 document.getElementById('btn-settings-back').addEventListener('click', () => showPanel('main'));
 document.getElementById('btn-help-back').addEventListener('click', () => showPanel('main'));
 
+// --- Create World panel: name + seed + game mode --------------------------
+// Creating a world saves the current one, makes the new world active, and
+// reloads the page — the whole game (terrain, physics, mobs…) is rebuilt
+// around the new seed from scratch, which is the robust way to switch.
+const newWorldNameInput = document.getElementById('new-world-name');
+const newWorldSeedInput = document.getElementById('new-world-seed');
+const modeCreativeBtn = document.getElementById('mode-creative');
+const modeSurvivalBtn = document.getElementById('mode-survival');
+let newWorldMode = 'creative';
+
+function setNewWorldMode(mode) {
+  newWorldMode = mode === 'survival' ? 'survival' : 'creative';
+  modeCreativeBtn.classList.toggle('selected', newWorldMode === 'creative');
+  modeSurvivalBtn.classList.toggle('selected', newWorldMode === 'survival');
+  audio.uiClick();
+}
+modeCreativeBtn.addEventListener('click', () => setNewWorldMode('creative'));
+modeSurvivalBtn.addEventListener('click', () => setNewWorldMode('survival'));
+
+document.getElementById('btn-new-world').addEventListener('click', () => showPanel('create'));
+document.getElementById('btn-create-back').addEventListener('click', () => showPanel('main'));
+document.getElementById('btn-create-world').addEventListener('click', () => {
+  const name = newWorldNameInput.value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 32)
+    || 'New World';
+  const entry = createWorldEntry(worldsIndex, {
+    name,
+    seed: newWorldSeedInput.value, // blank → random; text → hashed
+    mode: newWorldMode,
+  });
+  doSave(false); // don't lose progress on the world we're leaving
+  setActiveWorld(worldsIndex, entry.id);
+  menuStatusEl.textContent = `Creating "${entry.name}"…`;
+  setTimeout(() => location.reload(), 500);
+});
+
 // Multiplayer is opt-in: connect on demand. If the connection opens while we
 // are still on the title screen, onStatus auto-joins (starts the game).
+// The server always generates seed 1337, so joining from a custom-seed world
+// switches to the shared world first (page reload), then auto-rejoins.
 document.getElementById('btn-multiplayer').addEventListener('click', () => {
   audio.unlock();
   audio.uiClick();
+  if (activeWorld.seed !== SHARED_WORLD_SEED) {
+    let shared = findWorldBySeed(worldsIndex, SHARED_WORLD_SEED);
+    if (!shared) {
+      shared = createWorldEntry(worldsIndex, {
+        name: 'Shared World', seed: SHARED_WORLD_SEED, mode: 'creative',
+      });
+    }
+    doSave(false); // never lose progress on the current world
+    setActiveWorld(worldsIndex, shared.id);
+    setPendingMultiplayer(true);
+    menuStatusEl.textContent = 'Switching to the shared world for multiplayer…';
+    setTimeout(() => location.reload(), 700);
+    return;
+  }
   if (network.connected) { startGame(); return; } // already connected — just join
   menuNetState = 'connecting';
   updateMenuStatus();
@@ -1102,6 +1196,14 @@ renderHearts(); // initial heart row (full health, or whatever the save holds)
 renderBubbles();
 document.getElementById('btn-play').focus();
 updateMenuStatus();
+
+// If the Multiplayer button switched us to the shared world and reloaded,
+// finish the job: connect now (this IS user-initiated — they clicked it).
+if (takePendingMultiplayer() && activeWorld.seed === SHARED_WORLD_SEED) {
+  menuNetState = 'connecting';
+  updateMenuStatus();
+  network.connect();
+}
 
 // ---------------------------------------------------------------------------
 // Main loop

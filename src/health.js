@@ -22,6 +22,9 @@ export class Health {
     this.dead = false;
     this._regenTimer = 0;
     this._drownTimer = 0;
+    // Creative mode sets this: no damage source can hurt the player
+    // (falls, drowning, anything added later).
+    this.invulnerable = false;
     // Callbacks (set by main.js):
     this.onDamage = null; // (amount, source) => void
     this.onDeath = null;  // (source) => void
@@ -29,7 +32,7 @@ export class Health {
   }
 
   damage(amount, source = 'generic') {
-    if (this.dead || !(amount > 0)) return;
+    if (this.dead || this.invulnerable || !(amount > 0)) return;
     this.hp = Math.max(0, this.hp - amount);
     this._regenTimer = 0; // damage interrupts regeneration
     if (this.onDamage) this.onDamage(amount, source);

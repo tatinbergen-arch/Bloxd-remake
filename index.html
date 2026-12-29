@@ -50,8 +50,29 @@
       </div>
       <button id="btn-play" class="menu-btn primary">Play</button>
       <button id="btn-multiplayer" class="menu-btn">Multiplayer</button>
+      <button id="btn-new-world" class="menu-btn">New World</button>
       <button id="btn-settings" class="menu-btn">Settings</button>
       <button id="btn-help" class="menu-btn">How to Play</button>
+      <div id="world-info" class="world-info"></div>
+    </div>
+
+    <!-- Create World panel -->
+    <div id="panel-create" class="menu-panel" style="display:none">
+      <h2 class="menu-title small">Create World</h2>
+      <div class="name-row">
+        <label for="new-world-name">World name</label>
+        <input id="new-world-name" type="text" maxlength="32" placeholder="My World" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="name-row">
+        <label for="new-world-seed">World seed <span class="seed-hint">(blank = random, text = hashed)</span></label>
+        <input id="new-world-seed" type="text" maxlength="32" placeholder="e.g. 1337 or dragons" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="mode-row">
+        <button id="mode-creative" class="mode-btn selected">Creative<span>unlimited blocks, no damage</span></button>
+        <button id="mode-survival" class="mode-btn">Survival<span>placing uses blocks, hazards hurt</span></button>
+      </div>
+      <button id="btn-create-world" class="menu-btn primary">Create World</button>
+      <button id="btn-create-back" class="menu-btn">Back</button>
     </div>
 
     <!-- Settings panel -->
@@ -89,6 +110,7 @@
         <div><b>Esc</b>Pause menu</div>
       </div>
       <p class="menu-tip">Press <b>Multiplayer</b> on the title screen to play with friends — everyone who opens the same link shares one world. <b>Play</b> stays offline (singleplayer).</p>
+      <p class="menu-tip"><b>New World</b> lets you pick a seed (numbers or words — the same seed always grows the same world) and a game mode: <b>Creative</b> for unlimited building, <b>Survival</b> where placing uses blocks you've mined and hazards hurt.</p>
       <p class="menu-tip">Watch your hearts: big falls hurt and staying underwater drowns you. Health slowly regenerates — and mining blocks fills your inventory for crafting.</p>
       <p class="menu-tip">Keep an eye out for Blops — small friendly creatures that wander the grass in daylight. Poke them three times and they pop!</p>
       <p class="menu-tip">Dig deep: caves snake through the stone underground, and ores hide in the dark — coal near the surface, iron deeper, and rare gold down near the bedrock. Bring torches!</p>
@@ -100,6 +122,7 @@
   <div id="pause-menu" class="overlay">
     <div class="menu-panel">
       <h2 class="menu-title small">Paused</h2>
+      <div id="pause-world-info" class="world-info"></div>
       <button id="btn-resume" class="menu-btn primary">Resume</button>
       <button id="btn-pause-save" class="menu-btn">Save Game</button>
       <button id="btn-quit" class="menu-btn danger">Quit to Title</button>
