@@ -1,0 +1,691 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+#game {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: none; /* the center crosshair replaces the mouse cursor */
+}
+
+#hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+
+#crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 22px;
+  font-weight: bold;
+  text-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
+  user-select: none;
+  transition: transform 0.08s ease-out, color 0.08s ease-out;
+}
+
+/* Aiming at a block: crosshair brightens and swells */
+#crosshair.on-target {
+  color: #ffe14d;
+  transform: translate(-50%, -50%) scale(1.4);
+}
+
+#info {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 13px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  font-variant-numeric: tabular-nums;
+}
+
+#hint {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 13px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  transition: opacity 0.5s;
+}
+
+#hint.hidden {
+  opacity: 0;
+}
+
+#hotbar {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+}
+
+.slot {
+  width: 44px;
+  height: 44px;
+  border: 2px solid rgba(0, 0, 0, 0.55);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  pointer-events: auto; /* HUD is pointer-events:none — re-enable for slots */
+  cursor: pointer;
+}
+
+.slot.selected {
+  border-color: #fff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.55);
+}
+
+.slot .swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  box-shadow: inset -3px -3px 0 rgba(0, 0, 0, 0.25), inset 3px 3px 0 rgba(255, 255, 255, 0.18);
+}
+
+.slot .num {
+  position: absolute;
+  top: 1px;
+  left: 4px;
+  font-size: 10px;
+  color: #eee;
+  text-shadow: 0 1px 1px #000;
+}
+
+#blockname {
+  position: absolute;
+  bottom: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #fff;
+  font-size: 13px;
+  text-shadow: 0 1px 2px #000;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+
+/* Save feedback toast (top center, fades in/out) */
+#toast {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-6px);
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 13px;
+  padding: 7px 16px;
+  border-radius: 6px;
+  opacity: 0;
+  transition: opacity 0.25s, transform 0.25s;
+}
+
+#toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Chat: message log (top-left, fades out) + input line (bottom center) */
+#chat-log {
+  position: absolute;
+  top: 60px;
+  left: 10px;
+  max-width: 360px;
+  color: #fff;
+  font-size: 13px;
+  text-shadow: 0 1px 2px #000;
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+
+.chat-line {
+  margin-bottom: 3px;
+  padding: 3px 8px;
+  background: rgba(0, 0, 0, 0.4);
+  border-radius: 4px;
+}
+
+#chat-input {
+  display: none;
+  position: absolute;
+  bottom: 110px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 440px;
+  max-width: 85%;
+  padding: 9px 14px;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 14px;
+  outline: none;
+  pointer-events: auto; /* HUD is pointer-events:none — re-enable for chat */
+}
+
+/* ==========================================================================
+   Menus: title screen + pause overlay
+   ========================================================================== */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.30), rgba(0, 0, 0, 0.70));
+  cursor: default;
+  user-select: none;
+}
+
+/* Title screen: brand top-left, button column left, status pill top-right */
+#menu {
+  justify-content: flex-start;
+  padding: 48px 0 48px 7vw;
+}
+
+#pause-menu {
+  display: none;
+}
+
+.title-brand {
+  position: absolute;
+  top: 40px;
+  left: 7vw;
+  text-align: left;
+}
+
+.title-brand .menu-title {
+  font-size: 34px;
+}
+
+.title-brand .menu-sub {
+  margin-top: 4px;
+}
+
+.menu-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 38px 54px;
+  background: rgba(16, 19, 26, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+  text-align: center;
+  max-width: 92vw;
+}
+
+/* On the title screen the panel is the left-hand button column */
+#panel-main,
+#panel-settings,
+#panel-help {
+  padding: 26px 34px;
+}
+
+#panel-help {
+  max-width: 420px;
+}
+
+.menu-tip {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  max-width: 300px;
+  line-height: 1.5;
+}
+
+/* Name entry on the title screen */
+.name-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 260px;
+  text-align: left;
+}
+
+.name-row label {
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 13px;
+}
+
+.name-row input {
+  width: 100%;
+  padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  color: #fff;
+  font-size: 14px;
+  outline: none;
+}
+
+.name-row input:focus {
+  border-color: #7ec850;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* Settings rows: label + live value on top, slider underneath */
+.setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 260px;
+  text-align: left;
+}
+
+.setting-row label {
+  display: flex;
+  justify-content: space-between;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 13px;
+}
+
+.setting-row label span {
+  color: #7ec850;
+  font-variant-numeric: tabular-nums;
+}
+
+.setting-row input[type="range"] {
+  width: 100%;
+  accent-color: #6fbf4a;
+  cursor: pointer;
+}
+
+.menu-title {
+  color: #fff;
+  font-size: 42px;
+  font-weight: 800;
+  letter-spacing: 5px;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
+}
+
+.menu-title span {
+  color: #7ec850;
+}
+
+.menu-title.small {
+  font-size: 28px;
+  letter-spacing: 3px;
+}
+
+.menu-sub {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 14px;
+  margin-top: -6px;
+}
+
+.menu-btn {
+  min-width: 250px;
+  padding: 12px 22px;
+  font-size: 16px;
+  font-weight: 600;
+  font-family: inherit;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.05s;
+}
+
+.menu-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.menu-btn:active {
+  transform: scale(0.97);
+}
+
+.menu-btn.primary {
+  background: linear-gradient(#6fbf4a, #4d9a33);
+  border-color: rgba(255, 255, 255, 0.35);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.menu-btn.primary:hover {
+  background: linear-gradient(#7dcd57, #58aa3c);
+}
+
+.menu-btn.danger {
+  background: linear-gradient(#d9534f, #b52b27);
+  border-color: rgba(255, 255, 255, 0.35);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.menu-btn.danger:hover {
+  background: linear-gradient(#e06561, #c43531);
+}
+
+.menu-controls {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 7px 30px;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 13px;
+  text-align: left;
+}
+
+.menu-controls b {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 6px;
+  margin-right: 7px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  font-size: 11px;
+  text-align: center;
+}
+
+.menu-status {
+  position: absolute;
+  top: 44px;
+  right: 28px;
+  padding: 7px 14px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 12px;
+}
+
+.menu-status.online {
+  color: #8ee08e;
+  border-color: rgba(142, 224, 142, 0.4);
+}
+
+/* In-game HUD elements only make sense while playing */
+body:not(.playing) #crosshair,
+body:not(.playing) #info,
+body:not(.playing) #hint,
+body:not(.playing) #hotbar,
+body:not(.playing) #vitals,
+body:not(.playing) #blockname {
+  display: none;
+}
+/* ==========================================================================
+   Inventory & crafting overlay (E)
+   ========================================================================== */
+
+.inv-panel {
+  max-width: 620px;
+  width: 92vw;
+  max-height: 86vh;
+  overflow-y: auto;
+  align-items: stretch;
+}
+
+.inv-summary {
+  font-size: 13px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.65);
+  margin-left: 8px;
+}
+
+.inv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.inv-empty {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 14px;
+  padding: 12px 4px;
+  text-align: center;
+}
+
+.inv-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.inv-item .swatch {
+  width: 30px;
+  height: 30px;
+  border-radius: 4px;
+  box-shadow: inset -3px -3px 0 rgba(0, 0, 0, 0.25), inset 3px 3px 0 rgba(255, 255, 255, 0.18);
+}
+
+.inv-item .count {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+}
+
+.inv-item .name {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.7);
+  text-align: center;
+}
+
+.inv-subtitle {
+  margin: 14px 0 0;
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 2px #000;
+}
+
+.craft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.craft-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.craft-row .swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  flex: none;
+  box-shadow: inset -3px -3px 0 rgba(0, 0, 0, 0.25), inset 3px 3px 0 rgba(255, 255, 255, 0.18);
+}
+
+.craft-row .recipe-text {
+  flex: 1;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.craft-row .recipe-text b {
+  color: #fff;
+}
+
+.craft-btn {
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  color: #fff;
+  background: linear-gradient(#6fbf4a, #4d9a33);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.craft-btn:hover:not(:disabled) {
+  background: linear-gradient(#7dcd57, #58aa3c);
+}
+
+.craft-btn:disabled {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.4);
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
+   Health & survival: hearts, breath bubbles, damage flash, death screen
+   ========================================================================== */
+
+#vitals {
+  position: absolute;
+  bottom: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+
+#bubbles {
+  display: flex;
+  gap: 2px;
+  min-height: 14px;
+}
+
+#bubbles.hidden {
+  visibility: hidden;
+}
+
+.bubble {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #bfe9ff, #3a8fd8 70%);
+  border: 1px solid rgba(0, 0, 0, 0.5);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.bubble.spent {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+#hearts {
+  display: flex;
+  gap: 2px;
+}
+
+.heart {
+  width: 16px;
+  height: 16px;
+  position: relative;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6));
+}
+
+/* Heart drawn with two circles + a rotated square (pure CSS, no assets). */
+.heart::before,
+.heart::after {
+  content: '';
+  position: absolute;
+  width: 9px;
+  height: 14px;
+  background: #e03131;
+  border-radius: 8px 8px 0 0;
+  left: 8px;
+  top: 1px;
+  transform: rotate(-45deg);
+  transform-origin: 0 100%;
+}
+
+.heart::after {
+  left: 0;
+  transform: rotate(45deg);
+  transform-origin: 100% 100%;
+}
+
+/* Empty heart: dark silhouette. */
+.heart.empty::before,
+.heart.empty::after {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+/* Half heart: left half red, right half dark. */
+.heart.half::before {
+  background: #e03131;
+}
+
+.heart.half::after {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+/* Low-health pulse on the whole row. */
+#hearts.critical {
+  animation: heart-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes heart-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+
+/* Red vignette flash when the player takes damage. */
+#damage-flash {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(224, 49, 49, 0) 45%, rgba(224, 49, 49, 0.55) 100%);
+  transition: opacity 0.5s ease-out;
+  z-index: 30;
+}
+
+#damage-flash.show {
+  opacity: 1;
+  transition: opacity 0.05s ease-in;
+}
+
+/* Death screen */
+.death-panel {
+  text-align: center;
+}
+
+.death-title {
+  color: #ff6b6b;
+  font-size: 30px;
+}
+
+.death-reason {
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 15px;
+  margin: -6px 0 4px;
+}

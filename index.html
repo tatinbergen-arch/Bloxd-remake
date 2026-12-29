@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bloxd Remake</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%237ec850'/%3E%3Crect y='7' width='16' height='9' fill='%238b5a2b'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div id="crosshair">+</div>
+    <div id="info">
+      <span id="fps">-- fps</span>
+      <span id="pos">0, 0, 0</span>
+    </div>
+    <div id="hint">Move mouse to look &middot; WASD move &middot; Space jump &middot; Hold LMB break &middot; RMB place &middot; 1-0 select &middot; E inventory &middot; Ctrl+S save &middot; T chat &middot; Esc pause</div>
+    <div id="hotbar"></div>
+    <div id="blockname"></div>
+    <div id="vitals">
+      <div id="bubbles"></div>
+      <div id="hearts"></div>
+    </div>
+    <div id="damage-flash"></div>
+    <div id="toast"></div>
+    <div id="chat-log"></div>
+    <input id="chat-input" type="text" maxlength="200" placeholder="Type a message, Enter to send, Esc to cancel" autocomplete="off" />
+  </div>
+
+  <!-- Title screen -->
+  <div id="menu" class="overlay">
+    <div id="menu-status" class="menu-status">Singleplayer — no server connection</div>
+    <div class="title-brand">
+      <h1 class="menu-title">BLOXD <span>REMAKE</span></h1>
+      <p class="menu-sub">A tiny voxel sandbox — build, break &amp; explore</p>
+    </div>
+
+    <!-- Main menu buttons -->
+    <div id="panel-main" class="menu-panel">
+      <div class="name-row">
+        <label for="player-name">Your name</label>
+        <input id="player-name" type="text" maxlength="16" placeholder="Steve" autocomplete="off" spellcheck="false" />
+      </div>
+      <button id="btn-play" class="menu-btn primary">Play</button>
+      <button id="btn-multiplayer" class="menu-btn">Multiplayer</button>
+      <button id="btn-settings" class="menu-btn">Settings</button>
+      <button id="btn-help" class="menu-btn">How to Play</button>
+    </div>
+
+    <!-- Settings panel -->
+    <div id="panel-settings" class="menu-panel" style="display:none">
+      <h2 class="menu-title small">Settings</h2>
+      <div class="setting-row">
+        <label for="set-sensitivity">Mouse sensitivity <span id="set-sensitivity-value">100%</span></label>
+        <input id="set-sensitivity" type="range" min="0.2" max="3" step="0.05" value="1" />
+      </div>
+      <div class="setting-row">
+        <label for="set-fov">Field of view <span id="set-fov-value">75°</span></label>
+        <input id="set-fov" type="range" min="60" max="110" step="1" value="75" />
+      </div>
+      <div class="setting-row">
+        <label for="set-volume">Volume <span id="set-volume-value">70%</span></label>
+        <input id="set-volume" type="range" min="0" max="1" step="0.05" value="0.7" />
+      </div>
+      <button id="btn-settings-back" class="menu-btn">Back</button>
+    </div>
+
+    <!-- How to Play panel -->
+    <div id="panel-help" class="menu-panel" style="display:none">
+      <h2 class="menu-title small">How to Play</h2>
+      <div class="menu-controls">
+        <div><b>WASD</b>Move</div>
+        <div><b>Space</b>Jump</div>
+        <div><b>Mouse</b>Look around</div>
+        <div><b>LMB</b>Hold to break</div>
+        <div><b>RMB</b>Place block</div>
+        <div><b>1-0</b>Select block</div>
+        <div><b>Wheel</b>Cycle blocks</div>
+        <div><b>E</b>Inventory &amp; crafting</div>
+        <div><b>T</b>Chat</div>
+        <div><b>Ctrl+S</b>Save</div>
+        <div><b>Esc</b>Pause menu</div>
+      </div>
+      <p class="menu-tip">Press <b>Multiplayer</b> on the title screen to play with friends — everyone who opens the same link shares one world. <b>Play</b> stays offline (singleplayer).</p>
+      <p class="menu-tip">Watch your hearts: big falls hurt and staying underwater drowns you. Health slowly regenerates — and mining blocks fills your inventory for crafting.</p>
+      <p class="menu-tip">Keep an eye out for Blops — small friendly creatures that wander the grass in daylight. Poke them three times and they pop!</p>
+      <p class="menu-tip">Dig deep: caves snake through the stone underground, and ores hide in the dark — coal near the surface, iron deeper, and rare gold down near the bedrock. Bring torches!</p>
+      <button id="btn-help-back" class="menu-btn">Back</button>
+    </div>
+  </div>
+
+  <!-- Pause menu -->
+  <div id="pause-menu" class="overlay">
+    <div class="menu-panel">
+      <h2 class="menu-title small">Paused</h2>
+      <button id="btn-resume" class="menu-btn primary">Resume</button>
+      <button id="btn-pause-save" class="menu-btn">Save Game</button>
+      <button id="btn-quit" class="menu-btn danger">Quit to Title</button>
+    </div>
+  </div>
+
+  <!-- Inventory & crafting (E) -->
+  <div id="inventory-menu" class="overlay">
+    <div class="menu-panel inv-panel">
+      <h2 class="menu-title small">Inventory <span id="inv-summary" class="inv-summary"></span></h2>
+      <div id="inv-grid" class="inv-grid"></div>
+      <h3 class="inv-subtitle">Crafting</h3>
+      <div id="craft-list" class="craft-list"></div>
+      <button id="btn-inv-close" class="menu-btn primary">Close (E)</button>
+    </div>
+  </div>
+
+  <!-- Death screen -->
+  <div id="death-screen" class="overlay">
+    <div class="menu-panel death-panel">
+      <h2 class="menu-title small death-title">You Died</h2>
+      <p id="death-reason" class="death-reason"></p>
+      <button id="btn-respawn" class="menu-btn primary">Respawn</button>
+    </div>
+  </div>
+
+  <canvas id="game"></canvas>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,1170 @@
+import * as THREE from 'three';
+import { World, CHUNK_SIZE, WORLD_HEIGHT, buildChunkGeometry } from './world.js';
+import { Player } from './player.js';
+import { raycastVoxel, BlockHighlight } from './raycast.js';
+import { CrackOverlay, ParticleBurst } from './effects.js';
+import { AIR, WATER, getBlock, getHardness, isSolid, isPlant, placeableBlocks } from './blocks.js';
+import { saveGame, loadSave } from './save.js';
+import { createBlockTexture } from './textures.js';
+import { createSky, SKY_HORIZON } from './sky.js';
+import { createMenuDiorama } from './menudiorama.js';
+import { createPlayerCharacter } from './playerskin.js';
+import { settings, loadSettings, saveSettings } from './settings.js';
+import { Network } from './network.js';
+import { AudioEngine } from './audio.js';
+import { Physics } from './physics.js';
+import { Inventory, RECIPES, isCollectible } from './inventory.js';
+import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
+import { MobManager } from './mobs.js';
+
+// NOTE: guns are SHELVED — src/guns.js (and the gun sounds in audio.js) stay
+// on disk, dormant and unimported, so they can be rewired later.
+
+// Game state machine: 'menu' (title screen) → 'playing' ↔ 'paused'.
+// `menuPanel` tracks which panel is open on the title screen:
+// 'main' | 'settings' | 'help'.
+let state = 'menu';
+let menuPanel = 'main';
+
+// ---------------------------------------------------------------------------
+// Renderer / scene / camera
+// ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(SKY_HORIZON);
+scene.fog = new THREE.Fog(SKY_HORIZON, 40, 90); // matches the sky horizon
+
+const camera = new THREE.PerspectiveCamera(
+  75,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  300
+);
+
+// Lights (multiplied with baked vertex shading for a soft 3D look)
+const hemi = new THREE.HemisphereLight(0xffffff, 0x88aaff, 0.9);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 0.7);
+sun.position.set(30, 60, 20);
+scene.add(sun);
+
+// Sky dome, sun/moon, stars and drifting clouds (follow the camera every
+// frame and drive the day/night lighting).
+const skySystem = createSky(scene, { hemi, sun });
+
+// ---------------------------------------------------------------------------
+// World
+// ---------------------------------------------------------------------------
+const world = new World(1337);
+const RENDER_RADIUS = 4; // chunks in each direction
+world.generateArea(RENDER_RADIUS);
+world.decorateArea(RENDER_RADIUS); // trees (after all chunks exist)
+world.enableLighting(); // compute skylight + torch light before any meshing
+
+const blockTexture = createBlockTexture();
+const chunkMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, map: blockTexture });
+const plantMaterial = new THREE.MeshLambertMaterial({
+  vertexColors: true,
+  side: THREE.DoubleSide,
+  map: blockTexture,
+  alphaTest: 0.5, // cut out the transparent background of plant tiles
+});
+const waterMaterial = new THREE.MeshLambertMaterial({
+  vertexColors: true,
+  map: blockTexture,
+  transparent: true,
+  opacity: 0.72,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+// Animated water: top faces (normal.y > 0.5) bob with two overlapping sine
+// waves driven by a shared uTime uniform (advanced every frame in animate()).
+// Positions are world-space, so waves stay continuous across chunk borders.
+const waterTime = { value: 0 };
+waterMaterial.onBeforeCompile = (shader) => {
+  shader.uniforms.uTime = waterTime;
+  shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader.replace(
+    '#include <begin_vertex>',
+    `#include <begin_vertex>
+    if (normal.y > 0.5) {
+      float w = sin(position.x * 0.55 + uTime * 1.7) * 0.55
+              + sin(position.z * 0.45 + uTime * 1.2) * 0.35
+              + sin((position.x + position.z) * 0.30 + uTime * 0.8) * 0.25;
+      transformed.y += w * 0.07;
+    }`
+  );
+};
+
+// Title-screen diorama: a randomly generated preview world orbiting behind
+// the menu. Built a moment after load so the menu UI appears instantly and
+// the world fades in. Shares the chunk/plant/water materials with the game.
+const diorama = createMenuDiorama({
+  chunk: chunkMaterial,
+  plant: plantMaterial,
+  water: waterMaterial,
+});
+setTimeout(() => diorama.build(), 60);
+
+function swapMesh(chunk, slot, geometry, material) {
+  const existing = chunk[slot];
+  if (existing) {
+    scene.remove(existing);
+    existing.geometry.dispose();
+    chunk[slot] = null;
+  }
+  if (geometry) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = true;
+    scene.add(mesh);
+    chunk[slot] = mesh;
+  }
+}
+
+function buildMesh(chunk) {
+  const { opaque, plants, water } = buildChunkGeometry(world, chunk);
+  swapMesh(chunk, 'mesh', opaque, chunkMaterial);
+  swapMesh(chunk, 'plantMesh', plants, plantMaterial);
+  swapMesh(chunk, 'waterMesh', water, waterMaterial);
+  chunk.dirty = false;
+}
+
+// Build all chunk meshes up front.
+for (const chunk of world.chunks.values()) {
+  buildMesh(chunk);
+}
+
+// ---------------------------------------------------------------------------
+// Player
+// ---------------------------------------------------------------------------
+// Procedural audio (synthesized, no files). Created before the player so the
+// player can trigger footstep/jump/land/splash sounds. Volume is re-synced
+// after settings load (see below).
+const audio = new AudioEngine(settings);
+const player = new Player(camera, world, canvas, audio);
+player.spawnAt(0.5, 0.5);
+
+// Debug handle (used for testing; harmless in production)
+window.__game = { player, world, camera, scene, renderer, blockTexture, skySystem, audio,
+  get physics() { return physics; },
+  get inventory() { return inventory; },
+  get health() { return health; },
+  get openInventory() { return openInventory; },
+  get closeInventory() { return closeInventory; },
+  get target() { return target; },
+  get selectedBlock() { return selectedBlockId(); },
+  get breaking() { return breaking; },
+  get particles() { return particles; },
+  get mobs() { return mobManager; },
+  get diorama() { return diorama; },
+  selectSlot,
+  get crack() { return crack; },
+  get restoredFromSave() { return restoredFromSave; },
+  get network() { return network; },
+  get remotePlayers() { return remotePlayers; },
+  get playerNames() { return playerNames; },
+  get displayName() { return displayName; },
+  get waterTime() { return waterTime.value; },
+  get state() { return state; },
+  place: (t) => placeBlock(t), // test hook: place at an explicit target
+  save: doSave,
+  // Test hook: render the scene twice with different water times into an
+  // offscreen buffer and report how many pixels differ. sameDiff must be 0
+  // (identical inputs → identical frames); diff > 0 proves the waves move
+  // water geometry.
+  waterWaveCheck: (t0, t1, w = 320, h = 200) => {
+    const rt = new THREE.WebGLRenderTarget(w, h);
+    const buf = new Uint8Array(w * h * 4);
+    const grab = () => {
+      renderer.setRenderTarget(rt);
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
+      renderer.setRenderTarget(null);
+      return buf.slice();
+    };
+    const saved = waterTime.value;
+    waterTime.value = t0; const a = grab();
+    waterTime.value = t0; const a2 = grab(); // control: same time → identical
+    waterTime.value = t1; const b = grab();
+    waterTime.value = saved;
+    rt.dispose();
+    let sameDiff = 0, diff = 0;
+    for (let i = 0; i < buf.length; i++) {
+      if (a[i] !== a2[i]) sameDiff++;
+      if (a[i] !== b[i]) diff++;
+    }
+    return { sameDiff, diff, pixels: w * h };
+  } };
+
+// ---------------------------------------------------------------------------
+// Block targeting + hotbar
+// ---------------------------------------------------------------------------
+const highlight = new BlockHighlight(scene);
+let target = null; // { x, y, z, face } of block under crosshair
+
+// Hotbar UI
+let selectedIndex = 0;
+const hotbarEl = document.getElementById('hotbar');
+const blockNameEl = document.getElementById('blockname');
+let blockNameTimeout = null;
+
+function selectedBlockId() {
+  return placeableBlocks[selectedIndex];
+}
+
+function renderHotbar() {
+  hotbarEl.innerHTML = '';
+  placeableBlocks.forEach((id, i) => {
+    const b = getBlock(id);
+    const slot = document.createElement('div');
+    slot.className = 'slot' + (i === selectedIndex ? ' selected' : '');
+    const num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = i + 1;
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.style.background = '#' + b.color.toString(16).padStart(6, '0');
+    slot.appendChild(num);
+    slot.appendChild(swatch);
+    slot.addEventListener('click', () => selectSlot(i));
+    hotbarEl.appendChild(slot);
+  });
+}
+
+function showBlockName() {
+  blockNameEl.textContent = getBlock(selectedBlockId()).name;
+  blockNameEl.style.opacity = 1;
+  clearTimeout(blockNameTimeout);
+  blockNameTimeout = setTimeout(() => { blockNameEl.style.opacity = 0; }, 1200);
+}
+
+function selectSlot(i) {
+  selectedIndex = ((i % placeableBlocks.length) + placeableBlocks.length) % placeableBlocks.length;
+  renderHotbar();
+  showBlockName();
+}
+
+renderHotbar();
+showBlockName();
+
+// ---------------------------------------------------------------------------
+// Restore a previous save (if any): block edits + player state.
+// Chunks marked dirty by the edits are rebuilt automatically in the main loop.
+// ---------------------------------------------------------------------------
+const WORLD_MIN = -RENDER_RADIUS * CHUNK_SIZE + 1;
+const WORLD_MAX = (RENDER_RADIUS + 1) * CHUNK_SIZE - 2;
+
+const save = loadSave();
+let restoredFromSave = false;
+if (save && save.seed === world.seed) {
+  world.applyMods(save.mods || []);
+  if (save.player) {
+    const { x, y, z, yaw, pitch } = save.player;
+    if ([x, y, z, yaw, pitch].every(Number.isFinite) &&
+        y >= 0 && y < WORLD_HEIGHT &&
+        x >= WORLD_MIN && x <= WORLD_MAX && z >= WORLD_MIN && z <= WORLD_MAX) {
+      player.position.set(x, y, z);
+      player.velocity.set(0, 0, 0);
+      player.resetFall(); // don't carry a stale fall apex into the restored spot
+      player.yaw = yaw;
+      player.pitch = pitch;
+      restoredFromSave = true;
+    }
+  }
+  if (Number.isInteger(save.selectedIndex) &&
+      save.selectedIndex >= 0 && save.selectedIndex < placeableBlocks.length) {
+    selectedIndex = save.selectedIndex;
+    renderHotbar();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Inventory: blocks collected by mining, persisted with the save.
+// ---------------------------------------------------------------------------
+const inventory = new Inventory();
+if (save && save.seed === world.seed && save.inventory) {
+  const restored = Inventory.deserialize(save.inventory);
+  for (const [id, n] of restored.counts) inventory.counts.set(id, n);
+}
+
+// ---------------------------------------------------------------------------
+// Health & survival: hit points, drowning, fall damage, slow regen.
+// ---------------------------------------------------------------------------
+const health = Health.deserialize(save && save.seed === world.seed ? save.health : null);
+const SPAWN_POINT = { x: 0.5, z: 0.5 };
+
+// Fall damage: landing more than 3 blocks down hurts (water breaks the fall).
+player.onLanded = (fallDistance, landedInWater) => {
+  if (landedInWater) return;
+  const dmg = Math.floor(fallDistance - 3);
+  if (dmg > 0) health.damage(dmg, 'fall');
+};
+
+// ---------------------------------------------------------------------------
+// Physics (falling sand + flowing water). Enabled after the save is restored
+// so terrain water and re-applied edits are registered as water sources.
+// ---------------------------------------------------------------------------
+const physics = new Physics(world);
+world._onBlockChanged = (x, y, z, oldId, newId) => physics.onBlockChanged(x, y, z, oldId, newId);
+physics.enable();
+
+// ---------------------------------------------------------------------------
+// Multiplayer
+// ---------------------------------------------------------------------------
+const network = new Network();
+// Title-screen connection state: 'idle' (never connected / connected),
+// 'connecting' (Multiplayer clicked, waiting), 'failed' (server unreachable).
+let menuNetState = 'idle';
+const remotePlayers = new Map(); // id -> { char, nameSprite, target, hasTarget, yawTarget }
+const playerNames = new Map();   // id -> chosen name (from roster / named events)
+const displayName = (id) => playerNames.get(id) || `Player ${id}`;
+
+// Floating name tag rendered on a canvas texture (sprites always face camera).
+function makeNameSprite(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)'; // dark outline for readability
+  ctx.lineWidth = 6;
+  ctx.strokeText(text, 128, 32);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(text, 128, 32);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: new THREE.CanvasTexture(canvas),
+    transparent: true,
+    depthTest: false, // always visible, like real nametags
+  }));
+  sprite.scale.set(2.4, 0.6, 1);
+  return sprite;
+}
+
+function addRemotePlayer(id, hue) {
+  if (remotePlayers.has(id)) return;
+  const char = createPlayerCharacter(hue);
+  char.group.position.set(0, -100, 0); // hidden until the first move update arrives
+  const nameSprite = makeNameSprite(displayName(id));
+  nameSprite.position.set(0, 0.62, 0); // child of the head: moves with it automatically
+  char.head.add(nameSprite);
+  scene.add(char.group);
+  remotePlayers.set(id, { char, nameSprite, target: new THREE.Vector3(), hasTarget: false, yawTarget: 0 });
+}
+
+// Update a remote player's label when they (re)choose a name.
+function setRemoteName(id, name) {
+  playerNames.set(id, name);
+  const p = remotePlayers.get(id);
+  if (!p) return;
+  const fresh = makeNameSprite(name);
+  fresh.position.copy(p.nameSprite.position);
+  p.char.head.remove(p.nameSprite);
+  p.nameSprite.material.map.dispose();
+  p.nameSprite.material.dispose();
+  p.char.head.add(fresh);
+  p.nameSprite = fresh;
+}
+
+function removeRemotePlayer(id) {
+  const p = remotePlayers.get(id);
+  if (!p) return;
+  scene.remove(p.char.group);
+  p.char.group.traverse((o) => {
+    if (o.isMesh || o.isSprite) {
+      if (o.geometry) o.geometry.dispose();
+      const list = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of list) {
+        if (m.map) m.map.dispose();
+        m.dispose();
+      }
+    }
+  });
+  remotePlayers.delete(id);
+}
+
+network.onWelcome = ({ mods: serverMods, roster: others }) => {
+  // The server world is truth: apply its edit diff on top of the terrain.
+  world.applyMods(serverMods);
+  for (const p of others) {
+    if (p.id !== network.id) {
+      if (p.name) playerNames.set(p.id, p.name);
+      addRemotePlayer(p.id, p.hue);
+    }
+  }
+  // Spawn separation: every client gets its own deterministic spot (golden
+  // angle by id) so two players never materialize inside each other.
+  if (network.id) {
+    const a = network.id * 2.39996;
+    const r = 4 + (network.id % 6) * 2.5;
+    player.spawnAt(0.5 + Math.cos(a) * r, 0.5 + Math.sin(a) * r);
+  }
+  sendMyName();
+  showToast('Connected to server');
+  updateMenuStatus();
+};
+network.onJoin = ({ id, hue }) => {
+  addRemotePlayer(id, hue);
+  showToast(`${displayName(id)} joined`);
+  updateMenuStatus();
+};
+network.onNamed = ({ id, name }) => {
+  setRemoteName(id, name);
+};
+network.onLeave = (id) => {
+  removeRemotePlayer(id);
+  showToast(`${displayName(id)} left`);
+  playerNames.delete(id);
+  updateMenuStatus();
+};
+network.onStatus = (connected) => {
+  if (connected) {
+    menuNetState = 'idle';
+    // Auto-join: if we're still sitting on the title screen, go straight in.
+    if (state === 'menu') startGame();
+  } else {
+    if (menuNetState === 'connecting') menuNetState = 'failed';
+    updateMenuStatus();
+    if (state === 'playing') showToast('Disconnected from server');
+  }
+};
+network.onMove = (m) => {
+  const p = remotePlayers.get(m.id);
+  if (!p) return;
+  p.target.set(m.x, m.y, m.z); // group origin sits at the feet already
+  p.yawTarget = m.yaw;
+  p.hasTarget = true;
+};
+network.onEdit = ({ x, y, z, id: blockId }) => {
+  world.setBlock(x, y, z, blockId); // remote edit — server already recorded it
+};
+
+// Multiplayer is OPT-IN: the game never connects on load. The "Multiplayer"
+// button on the title screen calls network.connect(); "Play" stays offline.
+
+// Broadcast our position ~10x/second and smoothly move remote players.
+let moveTimer = 0;
+function updateMultiplayer(dt) {
+  if (network.connected && state === 'playing') {
+    moveTimer += dt;
+    if (moveTimer >= 0.1) {
+      moveTimer = 0;
+      const p = player.position;
+      network.sendMove(p.x, p.y, p.z, player.yaw, player.pitch);
+    }
+  }
+  for (const p of remotePlayers.values()) {
+    if (!p.hasTarget) continue;
+    // Measure how far the body actually moved this frame to drive the walk cycle.
+    const prevX = p.char.group.position.x;
+    const prevZ = p.char.group.position.z;
+    p.char.group.position.lerp(p.target, Math.min(1, dt * 12));
+    const moved = Math.hypot(
+      p.char.group.position.x - prevX,
+      p.char.group.position.z - prevZ
+    );
+    const speed = dt > 0 ? moved / dt : 0;
+    p.char.update(dt, speed);
+    p.char.faceTowards(p.yawTarget, dt);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Chat (press T to type, Enter sends, Esc cancels)
+// ---------------------------------------------------------------------------
+const chatInput = document.getElementById('chat-input');
+const chatLog = document.getElementById('chat-log');
+let chatOpen = false;
+let chatLogTimeout = null;
+
+function openChat() {
+  if (chatOpen) return;
+  chatOpen = true;
+  chatInput.value = '';
+  chatInput.style.display = 'block';
+  chatInput.focus();
+}
+
+function closeChat() {
+  chatOpen = false;
+  chatInput.style.display = 'none';
+  chatInput.blur();
+}
+
+function addChatLine(id, text, name) {
+  const line = document.createElement('div');
+  line.className = 'chat-line';
+  const who = id === network.id ? 'You' : (name || displayName(id));
+  line.textContent = who + ': ' + text;
+  chatLog.appendChild(line);
+  while (chatLog.children.length > 6) chatLog.removeChild(chatLog.firstChild);
+  chatLog.style.opacity = 1;
+  clearTimeout(chatLogTimeout);
+  chatLogTimeout = setTimeout(() => { chatLog.style.opacity = 0; }, 8000);
+}
+
+chatInput.addEventListener('keydown', (e) => {
+  // Keep typing out of the game: no WASD walking, no hotbar switching.
+  e.stopPropagation();
+  if (e.key === 'Enter') {
+    const text = chatInput.value.trim();
+    if (text) network.send({ t: 'chat', text });
+    closeChat();
+  } else if (e.key === 'Escape') {
+    closeChat();
+  }
+});
+chatInput.addEventListener('blur', () => { if (chatOpen) closeChat(); });
+
+network.onChat = (m) => addChatLine(m.id, m.text, m.name);
+
+window.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 't' || e.ctrlKey || e.metaKey) return;
+  if (state !== 'playing') return;
+  if (document.activeElement === chatInput) return;
+  e.preventDefault();
+  openChat();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (state !== 'playing') return;
+  const n = parseInt(e.key, 10);
+  if (Number.isNaN(n)) return;
+  const idx = n === 0 ? 9 : n - 1; // keys 1-9 then 0 for the 10th slot
+  if (idx >= 0 && idx < placeableBlocks.length) selectSlot(idx);
+});
+
+canvas.addEventListener('wheel', (e) => {
+  if (state !== 'playing') return;
+  selectSlot(selectedIndex + (e.deltaY > 0 ? 1 : -1));
+}, { passive: true });
+
+// ---------------------------------------------------------------------------
+// Breaking & placing
+// ---------------------------------------------------------------------------
+const crack = new CrackOverlay(scene);
+const particles = new ParticleBurst(scene);
+
+// ---------------------------------------------------------------------------
+// Mobs: passive "Blop" creatures that wander the surface by day.
+// ---------------------------------------------------------------------------
+const mobManager = new MobManager(scene, world, particles, audio);
+let lastDaylight = 1; // refreshed each frame from the sky system
+
+let breaking = null; // { x, y, z, progress } while LMB is held on a block
+let lmbDown = false;
+
+function startBreaking() {
+  if (!target) return;
+  const id = world.getBlock(target.x, target.y, target.z);
+  if (getBlock(id).unbreakable) return;
+  breaking = { x: target.x, y: target.y, z: target.z, progress: 0, stage: -1 };
+}
+
+function cancelBreaking() {
+  breaking = null;
+  crack.hide();
+}
+
+function updateBreaking(dt) {
+  if (!lmbDown || !breaking) {
+    if (breaking) cancelBreaking();
+    return;
+  }
+  // Crosshair moved onto a different block? Restart progress on the new one.
+  if (!target || target.x !== breaking.x || target.y !== breaking.y || target.z !== breaking.z) {
+    if (target && !getBlock(world.getBlock(target.x, target.y, target.z)).unbreakable) {
+      breaking = { x: target.x, y: target.y, z: target.z, progress: 0, stage: -1 };
+    } else {
+      cancelBreaking();
+    }
+    return;
+  }
+  const id = world.getBlock(breaking.x, breaking.y, breaking.z);
+  breaking.progress += dt / getHardness(id);
+  if (breaking.progress >= 1) {
+    world.setBlock(breaking.x, breaking.y, breaking.z, AIR, true); // record: player edit
+    network.sendEdit(breaking.x, breaking.y, breaking.z, AIR);
+    if (isCollectible(id)) inventory.add(id); // mining collects the block
+    particles.burst(breaking.x, breaking.y, breaking.z, getBlock(id).color);
+    audio.breakBlock(id);
+    cancelBreaking();
+  } else {
+    // Dig tick synced to the 8-stage crack animation.
+    const stage = Math.min(7, Math.floor(breaking.progress * 8));
+    if (stage > breaking.stage) { breaking.stage = stage; audio.dig(id); }
+    crack.show(breaking.x, breaking.y, breaking.z, breaking.progress);
+  }
+}
+
+function placeBlock(t = target) {
+  if (!t) return;
+  const px = t.x + t.face.x;
+  const py = t.y + t.face.y;
+  const pz = t.z + t.face.z;
+  if (py < 0 || py >= WORLD_HEIGHT) return;
+
+  // Can only place into air or water
+  const existing = world.getBlock(px, py, pz);
+  if (existing !== AIR && existing !== WATER) return;
+
+  // Plants need solid ground below them
+  const selId = selectedBlockId();
+  if (isPlant(selId) && !isSolid(world.getBlock(px, py - 1, pz))) return;
+
+  // Don't place inside the player
+  const p = player.position;
+  const r = player.radius;
+  const overlapX = px + 1 > p.x - r && px < p.x + r;
+  const overlapZ = pz + 1 > p.z - r && pz < p.z + r;
+  const overlapY = py + 1 > p.y && py < p.y + player.height;
+  if (overlapX && overlapY && overlapZ) return;
+
+  world.setBlock(px, py, pz, selectedBlockId(), true); // record: player edit
+  network.sendEdit(px, py, pz, selectedBlockId());
+  audio.place(selectedBlockId());
+}
+
+// Mouse buttons: hold LMB to break (progress + crack animation), RMB places.
+canvas.addEventListener('mousedown', (e) => {
+  if (state !== 'playing') return;
+  if (e.button === 0) {
+    // Poke a mob first if the crosshair is on one within reach — hitting
+    // a Blop never starts block breaking.
+    camera.getWorldDirection(_dir);
+    const mob = mobManager.attackRay(camera.position, _dir, 4);
+    if (mob) {
+      mobManager.hurt(mob, 2, _dir.x, _dir.z);
+      return;
+    }
+    lmbDown = true;
+    startBreaking();
+  } else if (e.button === 2) {
+    placeBlock();
+  }
+});
+
+// Release anywhere (including outside the canvas) stops breaking.
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 0) {
+    lmbDown = false;
+    cancelBreaking();
+  }
+});
+
+const _dir = new THREE.Vector3();
+const crosshairEl = document.getElementById('crosshair');
+
+function updateTarget() {
+  camera.getWorldDirection(_dir);
+  target = raycastVoxel(world, camera.position, _dir);
+  if (target) {
+    highlight.show(target.x, target.y, target.z);
+    crosshairEl.classList.add('on-target');
+  } else {
+    highlight.hide();
+    crosshairEl.classList.remove('on-target');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// HUD
+// ---------------------------------------------------------------------------
+const fpsEl = document.getElementById('fps');
+const posEl = document.getElementById('pos');
+let frames = 0;
+let fpsTime = 0;
+
+// ---------------------------------------------------------------------------
+// Save / load
+// ---------------------------------------------------------------------------
+const toastEl = document.getElementById('toast');
+let toastTimeout = null;
+
+function showToast(text) {
+  toastEl.textContent = text;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => toastEl.classList.remove('show'), 1600);
+}
+
+function doSave(manual = false) {
+  try {
+    saveGame(world, player, selectedIndex, inventory, health);
+    if (manual) showToast('Game saved');
+  } catch (err) {
+    // Storage full / unavailable — never crash the game over a save.
+    console.warn('Save failed:', err);
+    if (manual) showToast('Save failed');
+  }
+}
+
+// Manual save: Ctrl+S (also Cmd+S on Mac keyboards).
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    doSave(true);
+  }
+});
+
+// Autosave every 30 s, and whenever the page gets hidden or unloaded.
+setInterval(() => doSave(false), 30000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') doSave(false);
+});
+window.addEventListener('pagehide', () => doSave(false));
+
+// ---------------------------------------------------------------------------
+// Menus: title screen (state 'menu') and pause overlay (state 'paused')
+// ---------------------------------------------------------------------------
+const menuEl = document.getElementById('menu');
+const pauseEl = document.getElementById('pause-menu');
+const invEl = document.getElementById('inventory-menu');
+const menuStatusEl = document.getElementById('menu-status');
+const panelMain = document.getElementById('panel-main');
+const panelSettings = document.getElementById('panel-settings');
+const panelHelp = document.getElementById('panel-help');
+let inventoryOpen = false;
+
+function updateMenuStatus() {
+  if (!menuStatusEl) return;
+  if (network.connected) {
+    const n = remotePlayers.size + 1;
+    menuStatusEl.textContent = `Multiplayer — ${n} player${n === 1 ? '' : 's'} online`;
+    menuStatusEl.classList.add('online');
+  } else if (menuNetState === 'connecting') {
+    menuStatusEl.textContent = 'Connecting to server…';
+    menuStatusEl.classList.remove('online');
+  } else if (menuNetState === 'failed') {
+    menuStatusEl.textContent = "Couldn't reach the server — is it running?";
+    menuStatusEl.classList.remove('online');
+  } else {
+    menuStatusEl.textContent = 'Singleplayer — no server connection';
+    menuStatusEl.classList.remove('online');
+  }
+}
+
+// Switch which panel is visible on the title screen ('main' | 'settings' | 'help').
+function showPanel(name) {
+  menuPanel = name;
+  audio.uiClick();
+  panelMain.style.display = name === 'main' ? 'flex' : 'none';
+  panelSettings.style.display = name === 'settings' ? 'flex' : 'none';
+  panelHelp.style.display = name === 'help' ? 'flex' : 'none';
+  const focusTarget = { main: 'btn-play', settings: 'btn-settings-back', help: 'btn-help-back' }[name];
+  if (focusTarget) document.getElementById(focusTarget).focus();
+}
+
+// Name entry: persisted locally, sent to the server on connect and on change.
+const nameInput = document.getElementById('player-name');
+const NAME_KEY = 'bloxd-remake-name-v1';
+nameInput.value = localStorage.getItem(NAME_KEY) || '';
+let sentName = '';
+
+function currentName() {
+  return nameInput.value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 16);
+}
+
+function sendMyName() {
+  const n = currentName();
+  if (n && network.connected && n !== sentName) {
+    sentName = n;
+    network.sendName(n);
+  }
+}
+
+nameInput.addEventListener('change', () => {
+  localStorage.setItem(NAME_KEY, currentName());
+  sendMyName();
+});
+
+// Settings panel: sliders live-update the game and persist on change.
+const sensSlider = document.getElementById('set-sensitivity');
+const fovSlider = document.getElementById('set-fov');
+const volSlider = document.getElementById('set-volume');
+const sensValue = document.getElementById('set-sensitivity-value');
+const fovValue = document.getElementById('set-fov-value');
+const volValue = document.getElementById('set-volume-value');
+
+function applyFov() {
+  camera.fov = settings.fov;
+  camera.updateProjectionMatrix();
+}
+
+function syncSettingsUi() {
+  sensSlider.value = String(settings.sensitivity);
+  fovSlider.value = String(settings.fov);
+  volSlider.value = String(settings.volume);
+  sensValue.textContent = `${Math.round(settings.sensitivity * 100)}%`;
+  fovValue.textContent = `${settings.fov}°`;
+  volValue.textContent = `${Math.round(settings.volume * 100)}%`;
+}
+
+sensSlider.addEventListener('input', () => {
+  settings.sensitivity = Number(sensSlider.value);
+  sensValue.textContent = `${Math.round(settings.sensitivity * 100)}%`;
+  saveSettings();
+});
+fovSlider.addEventListener('input', () => {
+  settings.fov = Number(fovSlider.value);
+  fovValue.textContent = `${settings.fov}°`;
+  applyFov();
+  saveSettings();
+});
+volSlider.addEventListener('input', () => {
+  settings.volume = Number(volSlider.value);
+  volValue.textContent = `${Math.round(settings.volume * 100)}%`;
+  audio.setVolume(settings.volume);
+  saveSettings();
+});
+
+document.getElementById('btn-settings').addEventListener('click', () => showPanel('settings'));
+document.getElementById('btn-help').addEventListener('click', () => showPanel('help'));
+document.getElementById('btn-settings-back').addEventListener('click', () => showPanel('main'));
+document.getElementById('btn-help-back').addEventListener('click', () => showPanel('main'));
+
+// Multiplayer is opt-in: connect on demand. If the connection opens while we
+// are still on the title screen, onStatus auto-joins (starts the game).
+document.getElementById('btn-multiplayer').addEventListener('click', () => {
+  audio.unlock();
+  audio.uiClick();
+  if (network.connected) { startGame(); return; } // already connected — just join
+  menuNetState = 'connecting';
+  updateMenuStatus();
+  network.connect();
+});
+
+function setState(next) {
+  state = next;
+  // Any transition away from the inventory overlay hides it (e.g. quit to
+  // title). openInventory() sets the flag before calling setState('paused').
+  if (next !== 'paused' && inventoryOpen) inventoryOpen = false;
+  document.body.classList.toggle('playing', next === 'playing');
+  menuEl.style.display = next === 'menu' ? 'flex' : 'none';
+  pauseEl.style.display = next === 'paused' && !inventoryOpen ? 'flex' : 'none';
+  invEl.style.display = inventoryOpen ? 'flex' : 'none';
+  deathEl.style.display = next === 'dead' ? 'flex' : 'none';
+  player.enabled = next === 'playing';
+  if (next !== 'playing') {
+    // Freeze anything in flight so nothing keeps running behind a menu.
+    lmbDown = false;
+    cancelBreaking();
+    highlight.hide();
+    crosshairEl.classList.remove('on-target');
+  }
+  if (next === 'menu') showPanel('main');
+  if (next === 'paused') document.getElementById(inventoryOpen ? 'btn-inv-close' : 'btn-resume').focus();
+}
+
+function pauseGame() {
+  if (state !== 'playing') return;
+  setState('paused');
+}
+
+function resumeGame() {
+  if (state !== 'paused') return;
+  setState('playing');
+  player.requestLock(); // best effort; no-drag mouse look works without it
+}
+
+function startGame() {
+  if (state !== 'menu') return;
+  audio.unlock();      // user gesture — safe to start audio now
+  audio.uiClick();
+  sendMyName(); // pick up any name typed since connecting
+  setState('playing');
+  player.requestLock();
+}
+
+// Unlock audio on the very first user gesture anywhere (click or key), so
+// sounds work even if the player's first interaction is with the canvas.
+const unlockAudioOnce = () => { audio.unlock(); };
+window.addEventListener('pointerdown', unlockAudioOnce, { once: true });
+window.addEventListener('keydown', unlockAudioOnce, { once: true });
+
+document.getElementById('btn-play').addEventListener('click', startGame);
+document.getElementById('btn-resume').addEventListener('click', resumeGame);
+document.getElementById('btn-pause-save').addEventListener('click', () => doSave(true));
+document.getElementById('btn-quit').addEventListener('click', () => setState('menu'));
+
+// ---------------------------------------------------------------------------
+// Inventory & crafting overlay (E)
+// ---------------------------------------------------------------------------
+const invGridEl = document.getElementById('inv-grid');
+const invSummaryEl = document.getElementById('inv-summary');
+const craftListEl = document.getElementById('craft-list');
+
+function swatchFor(def) {
+  const sw = document.createElement('div');
+  sw.className = 'swatch';
+  sw.style.background = '#' + def.color.toString(16).padStart(6, '0');
+  return sw;
+}
+
+function renderInventory() {
+  // Summary line: distinct types + total blocks collected.
+  let total = 0;
+  for (const n of inventory.counts.values()) total += n;
+  invSummaryEl.textContent = `${inventory.distinctTypes()} types · ${total} blocks`;
+
+  // Grid of collected block types (sorted by name).
+  invGridEl.innerHTML = '';
+  const entries = [...inventory.counts.entries()]
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => getBlock(a[0]).name.localeCompare(getBlock(b[0]).name));
+  if (entries.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'inv-empty';
+    empty.textContent = 'Nothing collected yet — mine some blocks!';
+    invGridEl.appendChild(empty);
+  }
+  for (const [id, n] of entries) {
+    const def = getBlock(id);
+    const item = document.createElement('div');
+    item.className = 'inv-item';
+    const count = document.createElement('div');
+    count.className = 'count';
+    count.textContent = '×' + n;
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = def.name;
+    item.append(swatchFor(def), count, name);
+    invGridEl.appendChild(item);
+  }
+
+  // Crafting recipes: enabled only when the inputs are available.
+  craftListEl.innerHTML = '';
+  for (const recipe of RECIPES) {
+    const inDef = getBlock(recipe.input);
+    const outDef = getBlock(recipe.output);
+    const row = document.createElement('div');
+    row.className = 'craft-row';
+    const text = document.createElement('div');
+    text.className = 'recipe-text';
+    text.append(document.createTextNode(`${recipe.inputCount}× ${inDef.name} → `));
+    const out = document.createElement('b');
+    out.textContent = `${recipe.outputCount}× ${outDef.name}`;
+    text.appendChild(out);
+    const btn = document.createElement('button');
+    btn.className = 'craft-btn';
+    btn.textContent = 'Craft';
+    btn.disabled = !inventory.has(recipe.input, recipe.inputCount);
+    btn.addEventListener('click', () => {
+      if (inventory.craft(recipe)) {
+        audio.uiClick();
+        showToast(`Crafted ${recipe.outputCount}× ${outDef.name}`);
+        renderInventory();
+      }
+    });
+    row.append(swatchFor(inDef), text, swatchFor(outDef), btn);
+    craftListEl.appendChild(row);
+  }
+}
+
+function openInventory() {
+  if (state !== 'playing') return;
+  inventoryOpen = true;
+  renderInventory();
+  setState('paused');
+  audio.uiClick();
+  if (document.pointerLockElement) document.exitPointerLock(); // let clicks reach the buttons
+}
+
+function closeInventory() {
+  if (!inventoryOpen) return;
+  inventoryOpen = false;
+  setState('playing');
+  player.requestLock(); // best effort; no-drag mouse look works without it
+  audio.uiClick();
+  doSave(false); // persist collected/crafted counts immediately
+}
+
+document.getElementById('btn-inv-close').addEventListener('click', closeInventory);
+
+// E toggles the inventory (while playing / while it is open).
+window.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 'e' || e.ctrlKey || e.metaKey) return;
+  if (document.activeElement === chatInput) return;
+  if (state === 'playing') openInventory();
+  else if (state === 'paused' && inventoryOpen) closeInventory();
+});
+
+// ---------------------------------------------------------------------------
+// Health HUD: hearts, breath bubbles, damage flash, death screen.
+// ---------------------------------------------------------------------------
+const heartsEl = document.getElementById('hearts');
+const bubblesEl = document.getElementById('bubbles');
+const flashEl = document.getElementById('damage-flash');
+const deathEl = document.getElementById('death-screen');
+const deathReasonEl = document.getElementById('death-reason');
+
+const HEART_COUNT = MAX_HEALTH / 2; // 10 hearts, 2 HP each
+
+function renderHearts() {
+  heartsEl.innerHTML = '';
+  const full = Math.floor(health.hp / 2);
+  const half = health.hp % 2 === 1;
+  for (let i = 0; i < HEART_COUNT; i++) {
+    const h = document.createElement('div');
+    h.className = 'heart ' + (i < full ? 'full' : (i === full && half ? 'half' : 'empty'));
+    heartsEl.appendChild(h);
+  }
+  heartsEl.classList.toggle('critical', health.hp <= 6 && !health.dead);
+}
+
+let lastBubbleFill = -1;
+function renderBubbles() {
+  const show = health.breath < MAX_BREATH - 0.01;
+  bubblesEl.classList.toggle('hidden', !show);
+  if (!show) { bubblesEl.innerHTML = ''; lastBubbleFill = -1; return; }
+  const filled = Math.ceil((health.breath / MAX_BREATH) * 10);
+  if (filled === lastBubbleFill) return; // only rebuild when it changes
+  lastBubbleFill = filled;
+  bubblesEl.innerHTML = '';
+  for (let i = 0; i < 10; i++) {
+    const b = document.createElement('div');
+    b.className = 'bubble' + (i < filled ? '' : ' spent');
+    bubblesEl.appendChild(b);
+  }
+}
+
+let flashTimeout = null;
+function flashDamage() {
+  flashEl.classList.add('show');
+  clearTimeout(flashTimeout);
+  flashTimeout = setTimeout(() => flashEl.classList.remove('show'), 120);
+}
+
+const DEATH_REASONS = {
+  fall: 'You hit the ground too hard.',
+  drown: 'You drowned.',
+  generic: 'You died.',
+};
+
+health.onDamage = () => {
+  audio.hurt();
+  flashDamage();
+  renderHearts();
+};
+
+health.onHeal = renderHearts;
+
+health.onDeath = (source) => {
+  audio.death();
+  renderHearts();
+  deathReasonEl.textContent = DEATH_REASONS[source] || DEATH_REASONS.generic;
+  setState('dead');
+  if (document.pointerLockElement) document.exitPointerLock();
+};
+
+function respawn() {
+  health.reset();
+  player.spawnAt(SPAWN_POINT.x, SPAWN_POINT.z);
+  renderHearts();
+  renderBubbles();
+  setState('playing');
+  player.requestLock(); // best effort
+  audio.uiClick();
+}
+
+document.getElementById('btn-respawn').addEventListener('click', respawn);
+
+// Esc pauses / resumes. While a settings/help panel is open it closes that
+// panel first, and while the inventory is open it closes that. (While the
+// chat input is open it swallows Esc itself.)
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (state === 'playing') pauseGame();
+  else if (state === 'paused') { if (inventoryOpen) closeInventory(); else resumeGame(); }
+  else if (state === 'menu' && menuPanel !== 'main') showPanel('main');
+});
+
+// Real browsers also release pointer lock on Esc — pause when that happens.
+let hadLock = false;
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === canvas;
+  if (hadLock && !locked && state === 'playing') pauseGame();
+  hadLock = locked;
+});
+
+// Initial menu state: player input off, settings loaded, Play focused so
+// Enter starts the game.
+loadSettings();
+audio.setVolume(settings.volume); // apply saved volume (master gain is lazy)
+syncSettingsUi();
+applyFov();
+player.enabled = false;
+renderHearts(); // initial heart row (full health, or whatever the save holds)
+renderBubbles();
+document.getElementById('btn-play').focus();
+updateMenuStatus();
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05); // clamp to avoid physics jumps
+
+  if (state === 'playing') {
+    player.update(dt);
+    updateTarget();
+    updateBreaking(dt);
+    // Health: drowning + slow regen tick. Eyes-in-water drives the breath.
+    const pp = player.position;
+    const eyesInWater = world.getBlock(
+      Math.floor(pp.x), Math.floor(pp.y + player.eyeHeight), Math.floor(pp.z)) === WATER;
+    health.update(dt, eyesInWater);
+    renderBubbles();
+    mobManager.update(dt, player.position, lastDaylight);
+  } else if (state === 'menu') {
+    diorama.update(dt); // slow orbit of the random preview world
+  }
+
+  particles.update(dt);
+  updateMultiplayer(dt);
+  skySystem.update(dt, camera.position);
+  lastDaylight = skySystem.daylight; // getter — update() stores state internally
+  waterTime.value += dt; // drives the water surface waves
+  physics.tick(dt, player.position); // falling sand + flowing water
+
+  // Rebuild any chunks flagged dirty (block changes will use this later).
+  for (const chunk of world.chunks.values()) {
+    if (chunk.dirty) buildMesh(chunk);
+  }
+
+  // Title screen renders the diorama; everything else renders the game world.
+  if (state === 'menu') {
+    renderer.render(diorama.scene, diorama.camera);
+  } else {
+    renderer.render(scene, camera);
+  }
+
+  // FPS + position readout
+  frames++;
+  fpsTime += dt;
+  if (fpsTime >= 0.5) {
+    fpsEl.textContent = Math.round(frames / fpsTime) + ' fps';
+    frames = 0;
+    fpsTime = 0;
+    const p = player.position;
+    posEl.textContent = `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`;
+  }
+}
+animate();
+
+// ---------------------------------------------------------------------------
+// Resize
+// ---------------------------------------------------------------------------
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  diorama.setAspect(window.innerWidth / window.innerHeight);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});

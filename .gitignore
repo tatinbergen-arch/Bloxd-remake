@@ -1,0 +1,10 @@
+# Dependencies (Render runs `npm install` itself)
+node_modules/
+
+# Runtime world state — regenerated on the server; don't commit local test edits
+world-data.json
+
+# Misc
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,13 @@
+{
+  "name": "bloxd-remake",
+  "version": "1.0.0",
+  "description": "A bloxd-style voxel sandbox (learning project)",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "ws": "^8.23.4"
+  }
+}
