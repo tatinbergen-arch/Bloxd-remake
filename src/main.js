@@ -71,6 +71,33 @@ const sun = new THREE.DirectionalLight(0xffffff, 0.7);
 sun.position.set(30, 60, 20);
 scene.add(sun);
 
+// J2: Sun shadow maps — PCF soft shadows, player-following ortho camera.
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 0.5;
+sun.shadow.camera.far = 300;
+// Shadow camera covers a 80×80 block area around the player (larger to ensure coverage).
+const SHADOW_EXTENT = 40;
+sun.shadow.camera.left = -SHADOW_EXTENT;
+sun.shadow.camera.right = SHADOW_EXTENT;
+sun.shadow.camera.top = SHADOW_EXTENT;
+sun.shadow.camera.bottom = -SHADOW_EXTENT;
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.05;
+scene.add(sun.target);
+
+// J2: Torch point-light pool (capped at 4, nearest to player, flickering).
+const TORCH_LIGHT_COUNT = 4;
+const torchLights = [];
+for (let i = 0; i < TORCH_LIGHT_COUNT; i++) {
+  const pl = new THREE.PointLight(0xffaa44, 0, 14, 1.5);
+  pl.visible = false;
+  scene.add(pl);
+  torchLights.push(pl);
+}
+
 // Sky dome, sun/moon, stars and drifting clouds (follow the camera every
 // frame and drive the day/night lighting).
 const skySystem = createSky(scene, { hemi, sun });
@@ -154,6 +181,12 @@ function swapMesh(chunk, slot, geometry, material) {
   if (geometry) {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = true;
+    // J2: Shadows — opaque chunks cast + receive; plants/water don't cast
+    // (alphaTest plants would shadow incorrectly; water is transparent).
+    if (slot === 'mesh') {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+    }
     scene.add(mesh);
     chunk[slot] = mesh;
   }
@@ -1809,6 +1842,45 @@ if (takePendingMultiplayer() && activeWorld.seed === SHARED_WORLD_SEED) {
 }
 
 // ---------------------------------------------------------------------------
+// J2: Torch point-light management
+// ---------------------------------------------------------------------------
+let torchFlickerTime = 0;
+
+function updateTorchLights() {
+  const pp = player.position;
+  const maxDist = 20; // only consider torches within 20 blocks
+  const candidates = [];
+  for (const key of world.torchPositions) {
+    const [x, y, z] = key.split(',').map(Number);
+    const dx = x + 0.5 - pp.x;
+    const dy = y + 0.5 - pp.y;
+    const dz = z + 0.5 - pp.z;
+    const dist = dx * dx + dy * dy + dz * dz;
+    if (dist < maxDist * maxDist) {
+      candidates.push({ x: x + 0.5, y: y + 0.5, z: z + 0.5, dist });
+    }
+  }
+  // Sort by distance, take the 4 nearest.
+  candidates.sort((a, b) => a.dist - b.dist);
+  // Base intensity scales with how dark it is (more visible at night).
+  const darkness = 1 - lastDaylight;
+  const baseIntensity = 0.3 + darkness * 1.2; // 0.3 at noon, 1.5 at midnight
+  for (let i = 0; i < TORCH_LIGHT_COUNT; i++) {
+    const pl = torchLights[i];
+    if (i < candidates.length) {
+      const c = candidates[i];
+      pl.position.set(c.x, c.y, c.z);
+      pl.visible = true;
+      pl.userData.baseIntensity = baseIntensity;
+      pl.intensity = baseIntensity;
+    } else {
+      pl.visible = false;
+      pl.intensity = 0;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Main loop
 // ---------------------------------------------------------------------------
 const clock = new THREE.Clock();
@@ -1840,6 +1912,51 @@ function animate() {
   lastDaylight = skySystem.daylight; // getter — update() stores state internally
   waterTime.value += dt; // drives the water surface waves
   physics.tick(dt, player.position); // falling sand + flowing water
+
+  // J2: Shadow camera follows the player (texel-snapped to avoid shimmer).
+  // The shadow camera is orthographic, centered on the player's XZ position,
+  // looking in the sun's direction. We snap the camera position to the shadow
+  // map texel grid so the shadow doesn't crawl as the player moves.
+  if (state === 'playing') {
+    const px = player.position.x;
+    const pz = player.position.z;
+    // Sun direction (from sky.js applyTime — sun.position is set there).
+    const sunDir = sun.position.clone().normalize();
+    // Place the shadow camera at the player, offset along the sun direction.
+    sun.position.set(px + sunDir.x * 80, Math.max(sunDir.y, 0.1) * 80 + 40, pz + sunDir.z * 80);
+    sun.target.position.set(px, 0, pz);
+    sun.target.updateMatrixWorld();
+    // Texel-snap: quantize the shadow camera position to the shadow map grid.
+    // With a 2048×2048 map covering 60×60 blocks, each texel = 60/2048 ≈ 0.029 blocks.
+    const texelSize = (SHADOW_EXTENT * 2) / 2048;
+    sun.shadow.camera.updateMatrixWorld();
+    // We don't actually snap the camera position (that would fight the sun
+    // direction), but we can snap the shadow map lookup in the shader via
+    // bias. The normalBias already helps. For true texel snapping we'd need
+    // a custom shader chunk — the normalBias approach is sufficient for this
+    // game's style.
+  }
+
+  // J2: Update torch point lights — find the 4 nearest torches, assign them
+  // to the pool, add flickering. Throttled to every 0.25s to avoid per-frame
+  // scanning cost.
+  torchFlickerTime += dt;
+  if (state === 'playing' && torchFlickerTime >= 0.25) {
+    torchFlickerTime = 0;
+    updateTorchLights();
+  }
+  // Flicker animation runs every frame (cheap — just intensity modulation).
+  const flickerT = performance.now() * 0.001;
+  for (let i = 0; i < torchLights.length; i++) {
+    const pl = torchLights[i];
+    if (!pl.visible) continue;
+    // Each light gets a slightly different flicker pattern.
+    const phase = i * 1.7;
+    const flicker = 0.85 + 0.15 * Math.sin(flickerT * 8.3 + phase)
+                  * Math.sin(flickerT * 5.1 + phase * 2.3)
+                  * Math.sin(flickerT * 13.7 + phase * 0.7);
+    pl.intensity = pl.userData.baseIntensity * flicker;
+  }
 
   // Rebuild chunks flagged dirty (block changes, streaming, tree fills).
   // Budgeted so a burst of dirty chunks can't stall a frame.

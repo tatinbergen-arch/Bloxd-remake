@@ -255,6 +255,8 @@ export class World {
     this._onBlockChanged = null;
     this._onChunkReady = null;
     this._onChunkDisposed = null;
+    // J2: Track torch positions for dynamic point lights. Key = "x,y,z".
+    this.torchPositions = new Set();
   }
 
   key(cx, cz) {
@@ -307,6 +309,10 @@ export class World {
     const oldId = chunk.get(lx, y, lz);
     chunk.set(lx, y, lz, id);
     if (record) this.mods.set(x + ',' + y + ',' + z, id);
+    // J2: Track torch positions for dynamic point lights.
+    const key = x + ',' + y + ',' + z;
+    if (id === TORCH && oldId !== TORCH) this.torchPositions.add(key);
+    else if (id !== TORCH && oldId === TORCH) this.torchPositions.delete(key);
     this.markDirtyAround(cx, cz);
     if (this._lightOn) this.refreshLight(x, y, z);
     // Physics hook (falling sand / flowing water). Set by main.js.
@@ -765,6 +771,14 @@ export class World {
     if (D > 0) {
       for (const [k, c] of this.chunks) {
         if (Math.abs(c.cx - pcx) > D || Math.abs(c.cz - pcz) > D) {
+          // J2: Remove torch positions in this chunk from the tracking set.
+          const minX = c.cx * CHUNK_SIZE, minZ = c.cz * CHUNK_SIZE;
+          for (const tk of this.torchPositions) {
+            const [tx, , tz] = tk.split(',').map(Number);
+            if (tx >= minX && tx < minX + CHUNK_SIZE && tz >= minZ && tz < minZ + CHUNK_SIZE) {
+              this.torchPositions.delete(tk);
+            }
+          }
           this.chunks.delete(k);
           if (this._onChunkDisposed) this._onChunkDisposed(c);
         }
