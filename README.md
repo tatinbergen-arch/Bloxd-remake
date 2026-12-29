@@ -7,9 +7,12 @@ crafting, and opt-in real-time multiplayer. The title screen shows a slowly
 orbiting diorama of a randomly generated world. No build step: plain ES
 modules + Three.js (vendored locally, no CDN).
 
-> **Picking this project back up?** Read `CONTINUATION.md` first — it has the
-> full state, constraints, and the next task (Minecraft-style world
-> customization menu).
+> **Picking this project back up?** Read `CONTINUATION.md` first - it has the
+> full state, constraints, and the exact next task. Current state: Piece J2
+> (sun shadow maps + flickering torch lights) is coded and partially verified,
+> committed as `8a433c5`, pushed and live - but mid-verification. Resume with
+> the "REMAINING before J2 can ship" checklist in entry 22 of
+> `CONTINUATION.md`.
 
 ## Run it locally
 
