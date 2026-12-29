@@ -316,6 +316,30 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
       present on face tile, absent on plain head faces; blink/ear/tail/look-at
       all measured firing; hit-flash renders; 3 hits kill + remove; 60 fps;
       zero console errors.
+20. **Piece I — auto step-up + streak mining (verified):**
+    - **Auto step-up** (`src/player.js`): horizontal movement moved into
+      `_moveHorizontal(axis, delta)`. When a move is blocked AND the player
+      was grounded last frame (`_wasOnGround`) AND not jumping upward
+      (`velocity.y <= 0.01`), it lifts the feet by exactly 1 block and
+      re-tests the collision — if clear, the step is taken; otherwise the
+      move is cancelled as before. Only single-block steps auto-climb;
+      2-block walls still block. No camera smoothing (instant, robust).
+    - **Streak mining** (`src/main.js`): `startBreaking` refactored into
+      `beginBreaking()` — the shared validation entry (target check,
+      unbreakable check, survival tier gating + toast) used by fresh clicks,
+      crosshair sweeps, AND streak continuation. When a block breaks while
+      `lmbDown` stays held, `streakPending = true`; next frame (after
+      `updateTarget()` refreshes the raycast) `updateBreaking` picks the new
+      target up immediately — mining flows block-to-block without re-clicks.
+      Gated ores stop the streak with the usual toast (once per event, no
+      spam). `cancelBreaking()` also clears `streakPending`. The old
+      retarget branch (which skipped tier gating on sweeps — a latent hole)
+      now runs full validation via `cancelBreaking() + beginBreaking()`.
+    - Verified in browser: 1-block step climbed while walking (maxY 37.0,
+      walked past); 2-block wall blocks (x stuck at 1.69, no climb); streak
+      broke 3 dirt blocks in ONE held click (sample trail B2→B3→B4, all
+      collected); streak stopped at iron ore with the gating toast; jump
+      unaffected; test world restored; 60 fps; zero errors.
 
 ### Key constants
 - Block ids: AIR=0, GRASS=1, DIRT=2, STONE=3, SAND=4, WOOD=5, LEAVES=6,
@@ -379,6 +403,7 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
     belt ∞ badges, docs).
   - `de52bb2` — Piece H (Blop makeover: face mapping fix, fur textures,
     ears/tail, blink/look-at animation).
+  - `de1245f` — Piece I (auto step-up + streak mining).
 
 ---
 
@@ -386,23 +411,11 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
 
 The agreed sequence **A → C → B → D is COMPLETE**, plus **Piece E** (slot-grid
 inventory), **Piece F** (Minecraft-style survival inventory), **Piece G** (tool
-tiers + crafting), **Piece H** (Blop makeover) and **hosting prep** (repo on
-GitHub, Render service live).
+tiers + crafting), **Piece H** (Blop makeover), **Piece I** (auto step-up +
+streak mining) and **hosting prep** (repo on GitHub, Render service live).
 
-**CURRENT TASK (requested by the user, Dec 29): Piece I — two movement/mining
-quality-of-life features:**
-1. **Auto step-up** — walking into a 1-block-high step should smoothly climb it
-   (Minecraft-style), instead of being blocked. Implement in `src/player.js`
-   collision/movement: when horizontal movement is blocked by a solid block at
-   foot level but the space above is clear (and the player is grounded), raise
-   the player by 1 block instead of stopping. Keep it subtle (no teleport feel —
-   a quick vertical nudge works; full smooth step animation is optional polish).
-2. **Streak mining** — holding LMB should keep mining: when a block breaks,
-   if the mouse is STILL held and the crosshair now targets another block,
-   continue breaking it automatically (reset progress, keep the crack
-   animation/sounds going). Currently `startBreaking` fires once per mousedown
-   (`src/main.js` ~line 856 handler); `updateBreaking` must re-acquire the
-   target when `breakTarget` becomes AIR and the button is still down.
+**CURRENT TASK: none — ask the user which backlog feature to build next
+(section 7).** Piece I was the user's request of Dec 29 and is complete.
 
 ### 4.1 Open question for the user (carried over)
 - Custom-seed worlds are singleplayer-only for now (multiplayer always uses
@@ -478,7 +491,7 @@ The assistant verifies programmatically in the **in-app browser** via
 - Chests & storage
 - ~~Tool tiers / mining progression~~ — DONE (Piece G)
 - ~~Mob makeover~~ — DONE (Piece H: face fix, fur, ears/tail, blink/look-at)
-- **Auto step-up + streak mining — REQUESTED by user (Piece I, in progress)**
+- ~~Auto step-up + streak mining~~ — DONE (Piece I, user request Dec 29)
 - More recipes (stone bricks, etc.)
 - ~~Slot-grid inventory UI~~ — DONE (Piece E)
 - ~~Video settings (render distance)~~ — DONE (Piece D)
@@ -496,11 +509,13 @@ render.yaml         Render.com hosting config
 serve.ps1           helper script
 world-data.json     server-side edit persistence (multiplayer world, seed 1337)
 src/main.js         game loop, state machine, menus, multiplayer wiring, save/load,
-                    streaming hooks + mesh budget (Piece C)
+                    streaming hooks + mesh budget (Piece C), streak mining
+                    (beginBreaking/streakPending, Piece I)
 src/world.js        chunked terrain gen + mesher + PER-CHUNK lighting + streaming
                     (ensureChunk/decorateChunk/updateStreaming) — Piece C core
 src/blocks.js       block registry (ids above)
-src/player.js       FPS controls, collision, safe spawning
+src/player.js       FPS controls, collision, safe spawning, auto step-up
+                    (1-block steps climb while grounded) — Piece I
 src/sky.js          day/night, sun/moon, stars, clouds
 src/textures.js     procedural pixel-art atlas + crack atlas
 src/playerskin.js   rigged blocky player characters
