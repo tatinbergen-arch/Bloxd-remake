@@ -1,14 +1,16 @@
 # Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-29 (Piece C complete + verified + committed).
+Last updated: 2026-12-29 (Pieces B + D complete + verified + committed).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: Piece C (chunk streaming) is DONE and VERIFIED.
+> ## ✅ CURRENT STATE: Pieces A, C, B and D are DONE and VERIFIED.
 > The game loads cleanly, streams chunks as the player walks, unloads far
-> chunks, and all regressions pass (60 fps, zero console errors). Last commit:
-> see section 3 (Git). **Next task: Piece D** (section 4).
+> chunks, has a world-list UI (multi-world management) and a render-distance
+> video setting. All regressions pass (60 fps, zero console errors). Last
+> commit: see section 3 (Git). **Next task: a backlog feature** (section 7) —
+> the agreed A → C → B → D sequence is complete.
 
 ---
 
@@ -111,7 +113,7 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
       `bloxd-remake-pending-multiplayer` flag.
     - World readout on title screen + pause menu (`#world-info`,
       `#pause-world-info`): "Name — seed N — Mode".
-13. **Piece C — chunk streaming (commit pending→see Git, fully verified):**
+13. **Piece C — chunk streaming (commit `e16bf83`, fully verified):**
     - **Per-chunk lighting**: each Chunk owns `lightSky`/`lightBlock`
       Uint8Arrays (16×16×48). The old global flat arrays (`blockIndex`,
       `lightSky`, `lightBlock`, `_buildGlobalIndices`, `_lidx`,
@@ -160,13 +162,54 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
     - **SAVE-LOSS BUG FIXED**: `applyMods` now replays edits with
       `record=true` so `world.mods` is re-populated after load. Before, the
       first autosave after a reload wiped all edits from previous sessions.
+14. **Piece B — world-list UI (commit `e22e835`, fully verified):**
+    - "Worlds" button on the title screen opens `#panel-worldlist`
+      ("Select World"): every world listed from `worldsIndex.worlds`,
+      sorted most-recent-first, showing name / seed / mode / last-played
+      (relative: "just now", "X min/h/d ago", else date). Active world gets
+      a ✓ + `.active` highlight. Rendered by `renderWorldList()` in main.js.
+    - Clicking a world: `doSave(false)` (save the world being left) →
+      `setActiveWorld` → reload (same robust switch flow as Create World).
+      Clicking the already-active world just closes the panel.
+    - Per-world ✕ delete button with `confirm()`. The LAST remaining world
+      can't be deleted (button disabled, title "Can't delete your only
+      world"). Deleting a non-active world re-renders the list (no reload);
+      deleting the ACTIVE world reloads and falls back to the first
+      remaining world (`deleteWorldEntry` already fixes `currentId`).
+    - **SAVE-LOSS-ON-DELETE BUG FIXED**: `doSave` now returns early if the
+      active world is no longer in `worldsIndex.worlds`. Before, the
+      `pagehide` autosave fired during the reload after deleting the active
+      world and re-wrote the deleted world's save key (`activeWorld` is a
+      captured const still pointing at it), orphaning a key that a future
+      world id could inherit (ids are reassigned max+1 after a delete).
+    - `deleteWorldEntry` was already in worlds.js (removes the entry + the
+      `bloxd-remake-world-save-<id>` key + fixes currentId).
+15. **Piece D — render-distance video setting (commit `65b419a`, fully verified):**
+    - `settings.js`: new `renderDistance` (default 4, clamped 2..8, rounded)
+      persisted in `bloxd-remake-settings-v1`.
+    - Settings panel: "Render distance" slider (2..8, step 1) + a tip.
+    - main.js: `loadSettings()` moved to the TOP of the module (before world
+      creation) so `settings.renderDistance` is available. `RENDER_RADIUS`
+      now reads from it; `generateArea(RENDER_RADIUS)` at startup.
+    - `applyRenderDistance()` (called at startup + on slider input) sets
+      `world.streamRadius = renderDistance + 1`, `world.disposeRadius =
+      renderDistance + 3`, AND scales the scene fog (`near = reach*0.6`,
+      `far = reach*1.4`, where `reach = renderDistance * CHUNK_SIZE`) so
+      distant chunks fade in at any distance. Applies LIVE (no reload) —
+      streaming picks up the new radii next frame; already-loaded chunks
+      beyond a lowered disposeRadius get disposed by streaming.
+    - NOTE: a high render distance means a longer synchronous boot
+      (`generateArea` + initial meshing of (2r+1)² chunks). Distance 8 =
+      289 chunks ≈ noticeably slower load. Default 4 is fast. This is the
+      user's trade-off; the tip tells them to lower it if it feels slow.
 
 ### Key constants
 - Block ids: AIR=0, GRASS=1, DIRT=2, STONE=3, SAND=4, WOOD=5, LEAVES=6,
   WATER=7, PLANKS=8, BEDROCK=9, TALL_GRASS=10, FLOWER_RED=11, FLOWER_YELLOW=12,
   TORCH=13, GLASS=14, COAL_ORE=15, IRON_ORE=16, GOLD_ORE=17.
 - Shared seed 1337 (`SHARED_WORLD_SEED`), WORLD_HEIGHT 48, WATER_LEVEL 22,
-  terrain heights 16..36, `RENDER_RADIUS = 4` (main.js).
+  terrain heights 16..36. Render distance = `settings.renderDistance`
+  (default 4, range 2..8, Piece D) — `RENDER_RADIUS` in main.js reads it.
 - SAVE_VERSION = 2 (do NOT bump — user's save is clean).
 - Hotbar: 16 placeable slots.
 - localStorage keys: `bloxd-remake-worlds-v1`, `bloxd-remake-world-save-<id>`,
@@ -175,7 +218,7 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
 
 ### State machine (src/main.js)
 - `state` = `'menu' | 'playing' | 'paused' | 'dead'`
-- `menuPanel` = `'main' | 'create' | 'settings' | 'help'`
+- `menuPanel` = `'main' | 'create' | 'worldlist' | 'settings' | 'help'`
 - `inventoryOpen` flag (E overlay replaces pause menu while open)
 - Esc closes inventory/settings/help/create first, then pauses.
 - Debug handle: `window.__game` exposes state, world, player, network,
@@ -188,48 +231,31 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
 - Repo at `C:\Users\Gebruiker\bloxd-remake`. Commits:
   - `602e1cc` — restore point before world-customization work.
   - `31d1743` — Piece A (world registry + Create World + modes + seed system).
-  - `e16bf83` — Piece C (chunk streaming + per-chunk lighting + save-loss
-    fix). Nothing pushed.
+  - `e16bf83` — Piece C (chunk streaming + per-chunk lighting + save-loss fix).
+  - `e22e835` — Piece B (world-list UI + save-loss-on-delete fix).
+  - `65b419a` — Piece D (render-distance video setting). Nothing pushed.
 
 ---
 
-## 4. THE NEXT TASK: Piece D — menu polish + world list
+## 4. THE NEXT TASK: pick a backlog feature (section 7)
 
-**Order after C was: B (world-list UI) → D (polish).** The "B" piece (world
-list + render-distance setting) is what's next.
+The agreed sequence **A → C → B → D is COMPLETE**. All four pieces are
+built, browser-verified and committed. There is no scripted "next piece" —
+ask the user which backlog feature to build next (section 7), or whether to
+do hosting prep.
 
-### 4.1 World-list UI
-- On the title screen (and/or pause menu), list all worlds from
-  `worldsIndex.worlds`: name, seed, mode, lastPlayed.
-- Click a world to switch to it: same flow as New World — save the current
-  world (`doSave(false)`), set `worldsIndex.currentId`, **reload**.
-- Delete button per world with a confirm() — deletes the world's save key
-  (`bloxd-remake-world-save-<id>`) and removes it from the index. Guard:
-  cannot delete the last world (or auto-create/fallback to Shared World).
-- Reuse the existing `.mode-row`/`.world-info` styles where possible.
-- DOM: add a `#panel-worldlist` (or extend the main menu) in index.html +
-  styles in styles.css. Wire in main.js near the existing Create World panel
-  code (search for `btn-new-world`, `panel-create`).
-
-### 4.2 Render-distance video setting
-- Add a slider to the settings panel (`#panel-settings`): render distance
-  2..8 chunks (default 4 = current RENDER_RADIUS).
-- Persist in `bloxd-remake-settings-v1` (see `src/settings.js`).
-- Apply: `RENDER_RADIUS` is a const in main.js — make it read from settings
-  at startup (const → let, or compute once). Then:
-  `world.streamRadius = RENDER_RADIUS + 1; world.disposeRadius = RENDER_RADIUS + 3;`
-  (already set at startup — just make sure the radii use the new value).
-- Note: changing it mid-session would need a reload (chunks already generated
-  stay); simplest is "applies on next launch" or force a reload on change.
-
-### 4.3 Open question for the user (from Piece B)
+### 4.1 Open question for the user (carried over)
 - Custom-seed worlds are singleplayer-only for now (multiplayer always uses
   seed 1337). If they want MP on custom seeds, the server must key
   `world-data.json` edits by seed. ASK before building this.
 
-### 4.4 After Piece D — backlog (section 7)
-Hostile night mobs, chests & storage, tool tiers, more recipes, slot-grid
-inventory UI, hosting prep.
+### 4.2 Possible follow-ups noticed while building B + D
+- The world list is title-screen only. A "switch world" entry in the pause
+  menu would need the same save→setActive→reload flow (doable, small).
+- `activeWorld` is a captured const; anything that mutates the registry and
+  then reads `activeWorld` must remember it can be stale (the doSave guard
+  in Piece B handles the delete case). A getter re-reading the registry
+  would be a cleaner long-term fix if more registry mutation is added.
 
 ---
 
