@@ -242,62 +242,68 @@ const hotbarEl = document.getElementById('hotbar');
 const blockNameEl = document.getElementById('blockname');
 let blockNameTimeout = null;
 
-function selectedBlockId() {
-  return placeableBlocks[selectedIndex];
+// The blocks the hotbar shows. Creative: the full palette (unlimited).
+// Survival: ONLY the blocks you actually own, in your inventory's slot
+// order — Minecraft-style. Empty slots stay empty until you mine/craft more.
+function hotbarEntries() {
+  if (gameMode === 'creative') return placeableBlocks;
+  return inventory.orderedEntries().filter((e) => e.count > 0).map((e) => e.id);
 }
 
+function selectedBlockId() {
+  const entries = hotbarEntries();
+  if (entries.length === 0) return AIR; // survival, nothing owned yet
+  return entries[Math.min(selectedIndex, entries.length - 1)];
+}
+
+const HOTBAR_SLOTS = placeableBlocks.length; // 16, fixed size
+
 function renderHotbar() {
+  const entries = hotbarEntries();
+  // The owned list can shrink (placing your last block) — keep selection valid.
+  if (selectedIndex >= entries.length) selectedIndex = Math.max(0, entries.length - 1);
   hotbarEl.innerHTML = '';
-  placeableBlocks.forEach((id, i) => {
-    const b = getBlock(id);
+  for (let i = 0; i < HOTBAR_SLOTS; i++) {
+    const id = i < entries.length ? entries[i] : null;
     const slot = document.createElement('div');
-    slot.className = 'slot' + (i === selectedIndex ? ' selected' : '');
-    slot.title = b.name;
+    slot.className = 'slot' + (id === null ? ' empty' : '') + (i === selectedIndex ? ' selected' : '');
     const num = document.createElement('span');
     num.className = 'num';
     num.textContent = i + 1;
-    const swatch = document.createElement('span');
-    swatch.className = 'swatch';
-    swatch.style.background = '#' + b.color.toString(16).padStart(6, '0');
-    const count = document.createElement('span');
-    count.className = 'count'; // ×N (survival) / ∞ (creative) — see refreshHotbarCounts
     slot.appendChild(num);
-    slot.appendChild(swatch);
-    slot.appendChild(count);
-    slot.addEventListener('click', () => selectSlot(i));
-    hotbarEl.appendChild(slot);
-  });
-  refreshHotbarCounts();
-}
-
-// Update the hotbar count badges. Counts change when mining (collect),
-// placing (survival consumption) and crafting — each of those calls this
-// so the HUD always shows how much of each block you actually have.
-function refreshHotbarCounts() {
-  const badges = hotbarEl.querySelectorAll('.slot .count');
-  placeableBlocks.forEach((id, i) => {
-    const el = badges[i];
-    if (!el) return;
-    if (gameMode === 'creative') {
-      el.textContent = '∞';
-      el.classList.remove('zero');
-    } else {
-      const n = inventory.get(id);
-      el.textContent = '×' + n;
-      el.classList.toggle('zero', n === 0);
+    if (id !== null) {
+      const b = getBlock(id);
+      slot.title = b.name;
+      const swatch = document.createElement('span');
+      swatch.className = 'swatch';
+      swatch.style.background = '#' + b.color.toString(16).padStart(6, '0');
+      const count = document.createElement('span');
+      count.className = 'count'; // plain number (survival) / ∞ (creative)
+      count.textContent = gameMode === 'creative' ? '∞' : String(inventory.get(id));
+      slot.appendChild(swatch);
+      slot.appendChild(count);
+      slot.addEventListener('click', () => selectSlot(i));
     }
-  });
+    hotbarEl.appendChild(slot);
+  }
 }
 
 function showBlockName() {
-  blockNameEl.textContent = getBlock(selectedBlockId()).name;
+  const id = selectedBlockId();
+  if (id === AIR) { // survival with an empty hotbar: nothing to name
+    blockNameEl.style.opacity = 0;
+    return;
+  }
+  blockNameEl.textContent = getBlock(id).name;
   blockNameEl.style.opacity = 1;
   clearTimeout(blockNameTimeout);
   blockNameTimeout = setTimeout(() => { blockNameEl.style.opacity = 0; }, 1200);
 }
 
 function selectSlot(i) {
-  selectedIndex = ((i % placeableBlocks.length) + placeableBlocks.length) % placeableBlocks.length;
+  const entries = hotbarEntries();
+  if (entries.length === 0) return; // nothing owned — nothing to select
+  selectedIndex = ((i % entries.length) + entries.length) % entries.length;
   renderHotbar();
   showBlockName();
 }
@@ -606,7 +612,9 @@ document.addEventListener('keydown', (e) => {
   const n = parseInt(e.key, 10);
   if (Number.isNaN(n)) return;
   const idx = n === 0 ? 9 : n - 1; // keys 1-9 then 0 for the 10th slot
-  if (idx >= 0 && idx < placeableBlocks.length) selectSlot(idx);
+  // Only select a slot that holds a block — the survival hotbar is dynamic,
+  // and pressing a number for an empty slot does nothing (like Minecraft).
+  if (idx >= 0 && idx < hotbarEntries().length) selectSlot(idx);
 });
 
 canvas.addEventListener('wheel', (e) => {
@@ -660,7 +668,7 @@ function updateBreaking(dt) {
   if (breaking.progress >= 1) {
     world.setBlock(breaking.x, breaking.y, breaking.z, AIR, true); // record: player edit
     network.sendEdit(breaking.x, breaking.y, breaking.z, AIR);
-    if (isCollectible(id)) { inventory.add(id); refreshHotbarCounts(); } // mining collects the block
+    if (isCollectible(id)) { inventory.add(id); renderHotbar(); } // mining collects the block
     particles.burst(breaking.x, breaking.y, breaking.z, getBlock(id).color);
     audio.breakBlock(id);
     cancelBreaking();
@@ -698,6 +706,10 @@ function placeBlock(t = target) {
   // Survival: placing consumes one block from the inventory. Creative is
   // unlimited (the counts still exist from mining, they just aren't spent).
   if (gameMode === 'survival') {
+    if (selId === AIR) { // dynamic hotbar: nothing owned yet
+      showToast('Your hotbar is empty — mine some blocks first!');
+      return;
+    }
     if (!inventory.has(selId, 1)) {
       showToast(`Out of ${getBlock(selId).name} — mine or craft more`);
       return;
@@ -705,7 +717,7 @@ function placeBlock(t = target) {
   }
 
   world.setBlock(px, py, pz, selId, true); // record: player edit
-  if (gameMode === 'survival') { inventory.remove(selId, 1); refreshHotbarCounts(); }
+  if (gameMode === 'survival') { inventory.remove(selId, 1); renderHotbar(); }
   network.sendEdit(px, py, pz, selId);
   audio.place(selId);
 }
@@ -1184,6 +1196,7 @@ function onInvSlotClick(id) {
   if (inventory.swapSlots(pickedId, id)) {
     audio.uiClick();
     doSave(false);
+    renderHotbar(); // the survival hotbar follows the inventory's slot order
   }
   pickedId = null;
   renderInventory();
@@ -1195,11 +1208,13 @@ function renderInventory() {
   for (const n of inventory.counts.values()) total += n;
   invSummaryEl.textContent = `${inventory.distinctTypes()} types · ${total} blocks`;
 
-  // Slot grid: one cell per slot in the player's order (types with a count
-  // of 0 keep their position as empty cells), padded to a full 9-wide
-  // rectangle. Click a slot to pick it up, click another to swap places.
+  // Slot grid: one cell per block you actually own (count > 0), in the
+  // player's slot order — Minecraft-style. Blocks you don't have don't
+  // appear at all; their slot position is still remembered in the order,
+  // so mining them again puts them back where they were. Click a slot to
+  // pick it up, click another to swap places.
   invGridEl.innerHTML = '';
-  const entries = inventory.orderedEntries();
+  const entries = inventory.orderedEntries().filter((e) => e.count > 0);
   if (entries.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'inv-empty';
@@ -1209,25 +1224,14 @@ function renderInventory() {
     for (const { id, count } of entries) {
       const def = getBlock(id);
       const slot = document.createElement('div');
-      slot.className = 'inv-slot'
-        + (count <= 0 ? ' empty' : '')
-        + (pickedId === id ? ' picked' : '');
-      slot.title = count > 0 ? `${def.name} ×${count}` : `${def.name} (empty)`;
-      if (count > 0) {
-        const countEl = document.createElement('div');
-        countEl.className = 'count';
-        countEl.textContent = '×' + count;
-        slot.append(swatchFor(def), countEl);
-      }
+      slot.className = 'inv-slot' + (pickedId === id ? ' picked' : '');
+      slot.title = `${def.name}: ${count}`;
+      const countEl = document.createElement('div');
+      countEl.className = 'count';
+      countEl.textContent = String(count); // plain number, Minecraft-style
+      slot.append(swatchFor(def), countEl);
       slot.addEventListener('click', () => onInvSlotClick(id));
       invGridEl.appendChild(slot);
-    }
-    // Pad to a multiple of 9 so the grid is a clean rectangle.
-    const pad = (9 - (entries.length % 9)) % 9;
-    for (let i = 0; i < pad; i++) {
-      const blank = document.createElement('div');
-      blank.className = 'inv-slot blank';
-      invGridEl.appendChild(blank);
     }
   }
 
@@ -1257,7 +1261,7 @@ function renderInventory() {
       if (inventory.craft(recipe)) {
         audio.uiClick();
         showToast(`Crafted ${recipe.outputCount}× ${outDef.name}`);
-        refreshHotbarCounts(); // inputs consumed / output added
+        renderHotbar(); // inputs consumed / output added
         renderInventory();
       }
     });
@@ -1293,6 +1297,7 @@ document.getElementById('btn-inv-sort').addEventListener('click', () => {
   pickedId = null;
   audio.uiClick();
   doSave(false); // persist the new arrangement
+  renderHotbar(); // the survival hotbar follows the inventory's slot order
   renderInventory();
 });
 

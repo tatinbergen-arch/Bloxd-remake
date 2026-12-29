@@ -101,6 +101,12 @@ html, body {
   box-shadow: 0 0 8px rgba(255, 255, 255, 0.55);
 }
 
+/* Empty hotbar slot (survival: you don't own a block for it yet). */
+.slot.empty {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .slot .swatch {
   width: 26px;
   height: 26px;
@@ -117,20 +123,16 @@ html, body {
   text-shadow: 0 1px 1px #000;
 }
 
-/* Hotbar count badge: ×N in survival (red when you have none), ∞ in
-   creative. Updated by refreshHotbarCounts() on mine/place/craft. */
+/* Hotbar count badge: a plain, clear number in survival (only shown for
+   blocks you actually own), ∞ in creative. */
 .slot .count {
   position: absolute;
   right: 3px;
   bottom: 2px;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 800;
   color: #fff;
-  text-shadow: 0 1px 1px #000;
-}
-
-.slot .count.zero {
-  color: rgba(255, 130, 130, 0.95);
+  text-shadow: 0 1px 2px #000, 0 0 3px rgba(0, 0, 0, 0.9);
 }
 
 #blockname {
@@ -666,18 +668,6 @@ body:not(.playing) #blockname {
   box-shadow: 0 0 10px rgba(255, 215, 94, 0.6);
 }
 
-.inv-slot.empty {
-  cursor: default;
-  opacity: 0.55;
-}
-
-.inv-slot.blank {
-  border-style: dashed;
-  border-color: rgba(255, 255, 255, 0.07);
-  background: rgba(0, 0, 0, 0.12);
-  cursor: default;
-}
-
 .inv-slot .swatch {
   width: 30px;
   height: 30px;
@@ -687,12 +677,12 @@ body:not(.playing) #blockname {
 
 .inv-slot .count {
   position: absolute;
-  right: 3px;
-  bottom: 2px;
-  font-size: 11px;
-  font-weight: 700;
+  right: 4px;
+  bottom: 3px;
+  font-size: 13px;
+  font-weight: 800;
   color: #fff;
-  text-shadow: 0 1px 2px #000;
+  text-shadow: 0 1px 2px #000, 0 0 3px rgba(0, 0, 0, 0.9);
 }
 
 .inv-subtitle {
