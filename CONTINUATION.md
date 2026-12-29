@@ -1,20 +1,21 @@
 # Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-29 (Pieces B, D, E and F complete + verified + committed;
+Last updated: 2026-12-29 (Pieces B, D, E, F and G complete + verified + committed;
 hosting prep done — repo pushed to GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: Pieces A, C, B, D, E and F are DONE and VERIFIED.
+> ## ✅ CURRENT STATE: Pieces A, C, B, D, E, F and G are DONE and VERIFIED.
 > The game loads cleanly, streams chunks as the player walks, unloads far
 > chunks, has a world-list UI (multi-world management), a render-distance
-> video setting, and a Minecraft-style inventory: in survival the hotbar
-> and the E-menu show ONLY the blocks you own with clear count numbers
-> (creative keeps the full unlimited palette). The repo is pushed to GitHub
-> and deployed on Render (live). All regressions pass (60 fps, zero console
-> errors). Last commit: see section 3 (Git). **Next task: a backlog feature**
-> (section 7).
+> video setting, a Minecraft-style inventory (owned-only hotbar/grid with
+> clear counts), and a full tool system: materials + 9 tools (wood/stone/iron
+> × pickaxe/axe/shovel) with a tool belt (click + Q to cycle), a Minecraft-
+> style 3×3 shaped crafting grid (14 recipes), tool speed multipliers and
+> ore tier gating. The repo is pushed to GitHub and deployed on Render
+> (live). All regressions pass (60 fps, zero console errors). Last commit:
+> see section 3 (Git). **Next task: a backlog feature** (section 7).
 
 ---
 
@@ -88,8 +89,8 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
 7. Physics: sand falls through non-solid blocks (recorded in mods), water
    source+level flood, only when disturbed via the `onBlockChanged` hook.
 8. Inventory/crafting: creative-style unlimited placing; mining COLLECTS
-   blocks; counts persist with save (cap 999,999). 3 recipes: 1 wood→4 planks,
-   2 sand→1 glass, 1 wood→2 torches. `closeInventory()` saves immediately.
+   blocks; counts persist with save (cap 999,999). Shaped 3×3 crafting grid
+   with 14 recipes (Piece G — see below). `closeInventory()` saves immediately.
 9. Health: hp 0–20 (10 hearts), breath 12s, drown 2 HP/s, regen +1 HP/4s,
    fall damage `floor(distance − 3)` negated in water, death overlay +
    respawn at (0.5, 0.5). Health persisted. `health.invulnerable` flag gates
@@ -247,6 +248,51 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
       blocks first!".
     - `refreshHotbarCounts()` removed — `renderHotbar()` rebuilds badges inline
       (the owned set changes on mine/place/craft, so structure can change).
+18. **Piece G — tool tiers + crafting (commits `9accec1` G1, `45d6f80` G2,
+    `e1a4285` G3, fully verified):**
+    - **`src/items.js`**: item registry — materials (`stick`, `iron_ingot`)
+      + 9 tools (wood/stone/iron × pickaxe/axe/shovel), string keys, tiers
+      1–3. `TIERS = ['Hand','Wooden','Stone','Iron']`, `TIER_SPEED =
+      [1,2,4,8]`, `TIER_COLORS`, `BLOCK_TOOL_CATEGORY` (pickaxe: stone/ores,
+      axe: wood/planks, shovel: grass/dirt/sand), `BLOCK_MIN_TIER` (iron ore
+      → 2, gold ore → 3). Procedural inline-SVG icons (no external assets).
+    - **`src/inventory.js`**: `items` Map (key → count) with `itemGet/Add/
+      Remove/Has`, `ownedItems`, `serializeItems/deserializeItems`. Items
+      have no slot order and are never placed in the world. Old single-input
+      `RECIPES`/`craft()` REMOVED.
+    - **`src/recipes.js`**: 14 SHAPED recipes (planks, sticks, glass, iron
+      ingot = iron ore + coal, torch = coal + stick, and the 9 tools) with
+      `matchRecipe(grid)` — offset-tolerant shaped matching (patterns may be
+      shifted around the 3×3 grid, Minecraft-style). Grid cells are
+      `{kind:'block',id}` or `{kind:'item',key}`.
+    - **Tool belt** (`#tool-belt` above the hotbar): survival shows owned
+      tools with counts; creative shows all 9 with ∞ badges. Click a slot to
+      select the tool mining will use, click again for bare hands; **Q key
+      cycles** hands → tools → hands. Active-tool label at the belt's end.
+      `selectedToolKey` state + `activeTool()` (null = bare hands; creative
+      always returns the selected def). Hidden when empty / not playing.
+    - **Crafting UI** (E-menu): 3×3 grid + arrow + output slot. Click a cell
+      → ingredient picker (survival: owned only with counts; creative: all
+      27 ingredients, non-consuming). Survival CONSUMES one ingredient as
+      it's placed; removing a cell or closing the menu RETURNS it
+      (`returnCraftGrid()` in `closeInventory()` — nothing is ever lost).
+      Output appears when a recipe matches; click the output to craft.
+      "Items & Tools" section lists owned items; clicking a tool selects it.
+      Esc closes the picker first, then cancels pick-up, then closes.
+    - **Mining integration**: `miningSpeed(id)` — correct tool type gives
+      2×/4×/8× progress by tier; bare hands or wrong-type tool = 1×.
+      `updateBreaking`: `progress += dt * miningSpeed(id) / hardness`.
+      **Tier gating (survival only)**: iron ore needs a stone pickaxe or
+      better, gold ore needs an iron pickaxe; gated attempts are blocked
+      with a toast naming the exact tool ("Gold Ore needs an Iron Pickaxe
+      or better"). Gating checks the SELECTED tool's type + tier. Creative
+      can break anything with anything.
+    - **Save/load**: new `invItems` + `selTool` fields (additive; SAVE_VERSION
+      stays 2 — old saves simply have no items). Selected tool restores only
+      if owned (creative: always).
+    - Test hooks: `g.selectedTool`, `g.activeTool`, `g.selectTool`,
+      `g.addItem`, `g.removeItem`, `g.craftGrid`, `g.placeCraft`, `g.clearCraft`,
+      `g.doCraft`, `g.miningSpeed(id)`.
 
 ### Key constants
 - Block ids: AIR=0, GRASS=1, DIRT=2, STONE=3, SAND=4, WOOD=5, LEAVES=6,
@@ -257,6 +303,12 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
   (default 4, range 2..8, Piece D) — `RENDER_RADIUS` in main.js reads it.
 - SAVE_VERSION = 2 (do NOT bump — user's save is clean). Save has an optional
   `invOrder` field (Piece E); saves without it migrate to a name-sorted order.
+  Save also has optional `invItems` (item key→count pairs) + `selTool` fields
+  (Piece G); saves without them simply start with no items / bare hands.
+- Items (Piece G): string keys `stick`, `iron_ingot`, and 9 tools
+  (`wood|stone|iron` × `pickaxe|axe|shovel`). Tiers: wooden 1, stone 2,
+  iron 3. Speed multipliers [1,2,4,8] by tier; iron ore gated at tier 2,
+  gold ore at tier 3 (survival only).
 - Hotbar: 16 slots. Creative = full placeable palette (∞ badges). Survival =
   dynamic — only owned blocks, in inventory slot order (Piece F).
 - Current world state (Dec 29): only world id 2 "Test World" (seed 645995315,
@@ -294,15 +346,22 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
   - `9f37da2` — docs (live Render URL).
   - `1b45948` — Piece F (Minecraft-style survival inventory: owned-only
     hotbar + grid, clear counts).
+  - `9accec1` — Piece G1 (items + tool tiers foundation: tool belt, manual
+    selection, save/load).
+  - `45d6f80` — Piece G2 (Minecraft-style 3×3 crafting grid: shaped
+    recipes, place-by-hand, Items & Tools section).
+  - `e1a4285` — Piece G3 (mining integration: tool speed multipliers +
+    ore tier gating).
 
 ---
 
 ## 4. THE NEXT TASK: pick a backlog feature (section 7)
 
 The agreed sequence **A → C → B → D is COMPLETE**, plus **Piece E** (slot-grid
-inventory) and **hosting prep** (repo on GitHub, Render service live). There
-is no scripted "next piece" — ask the user which backlog feature to build next
-(section 7).
+inventory), **Piece F** (Minecraft-style survival inventory), **Piece G** (tool
+tiers + crafting) and **hosting prep** (repo on GitHub, Render service live).
+There is no scripted "next piece" — ask the user which backlog feature to build
+next (section 7).
 
 ### 4.1 Open question for the user (carried over)
 - Custom-seed worlds are singleplayer-only for now (multiplayer always uses
@@ -376,7 +435,7 @@ The assistant verifies programmatically in the **in-app browser** via
 
 - Hostile night mobs (assistant's earlier recommendation)
 - Chests & storage
-- Tool tiers / mining progression
+- ~~Tool tiers / mining progression~~ — DONE (Piece G)
 - More recipes (stone bricks, etc.)
 - ~~Slot-grid inventory UI~~ — DONE (Piece E)
 - ~~Video settings (render distance)~~ — DONE (Piece D)
@@ -408,7 +467,10 @@ src/effects.js      break cracks + particles
 src/settings.js     persisted settings (sensitivity, FOV, volume)
 src/worlds.js       world registry (multi-world, seeds, modes, migration)
 src/save.js         save serialization (per-world keys)
-src/inventory.js    Inventory (counts + slot-order model) + RECIPES + isCollectible
+src/inventory.js    Inventory (counts + slot-order + items map) + isCollectible
+src/items.js        item registry (materials + 9 tools, tiers, SVG icons,
+                    block→tool-category + min-tier maps) — Piece G
+src/recipes.js      14 shaped crafting recipes + offset-tolerant matchRecipe — Piece G
 src/health.js       Health (hp, breath, regen, fall/drown damage, invulnerable flag)
 src/mobs.js         MobManager — passive Blop mobs
 src/physics.js      falling sand + flowing water (+ registerChunkWater/forgetChunk)

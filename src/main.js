@@ -359,12 +359,10 @@ function renderToolBelt() {
     slot.className = 'tool-slot' + (selectedToolKey === key ? ' selected' : '');
     slot.title = `${def.name} — ${TIERS[def.tier]} tier${gameMode === 'creative' ? '' : ` (×${inventory.itemGet(key)})`}`;
     slot.innerHTML = itemIconSVG(key);
-    if (gameMode !== 'creative') {
-      const count = document.createElement('span');
-      count.className = 'count';
-      count.textContent = String(inventory.itemGet(key));
-      slot.appendChild(count);
-    }
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = gameMode === 'creative' ? '∞' : String(inventory.itemGet(key));
+    slot.appendChild(count);
     slot.addEventListener('click', () => selectTool(selectedToolKey === key ? null : key));
     toolBeltEl.appendChild(slot);
   }
