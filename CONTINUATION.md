@@ -1,18 +1,20 @@
 # Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-29 (Pieces B, D and E complete + verified + committed;
+Last updated: 2026-12-29 (Pieces B, D, E and F complete + verified + committed;
 hosting prep done — repo pushed to GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: Pieces A, C, B, D and E are DONE and VERIFIED.
+> ## ✅ CURRENT STATE: Pieces A, C, B, D, E and F are DONE and VERIFIED.
 > The game loads cleanly, streams chunks as the player walks, unloads far
 > chunks, has a world-list UI (multi-world management), a render-distance
-> video setting, and a slot-grid inventory (pick-up/swap slots, Sort, count
-> badges). The repo is pushed to GitHub and deployed on Render (user-confirmed
-> live on another device). All regressions pass (60 fps, zero console errors).
-> Last commit: see section 3 (Git). **Next task: a backlog feature** (section 7).
+> video setting, and a Minecraft-style inventory: in survival the hotbar
+> and the E-menu show ONLY the blocks you own with clear count numbers
+> (creative keeps the full unlimited palette). The repo is pushed to GitHub
+> and deployed on Render (live). All regressions pass (60 fps, zero console
+> errors). Last commit: see section 3 (Git). **Next task: a backlog feature**
+> (section 7).
 
 ---
 
@@ -227,6 +229,24 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
       hint line (`#inv-hint`). `openInventory()` resets `pickedId`.
     - TDZ fix: initial `renderHotbar()`/`showBlockName()` run AFTER the
       inventory restore (the `inventory` const is declared later in main.js).
+17. **Piece F — Minecraft-style survival inventory (commit `1b45948`, fully
+    verified):**
+    - **Dynamic survival hotbar**: `hotbarEntries()` is the single source of
+      truth — creative returns `placeableBlocks` (full 16, ∞ badges); survival
+      returns only owned types (count > 0) in inventory slot order. Unowned
+      slots render as `.empty` (dimmed, not clickable) until mined/crafted.
+    - `selectedBlockId()` clamps `selectedIndex` to the owned list and returns
+      AIR when nothing is owned; `selectSlot` / number keys / wheel follow
+      `hotbarEntries().length` (number keys for empty slots do nothing).
+    - Count badges are plain clear numbers (Minecraft-style: bold white +
+      dark outline), not `×N`; the red `.zero` state is removed.
+    - E-menu grid shows ONLY owned blocks (no empty cells, no blank padding);
+      positions are still remembered in `order`, so re-mining a type returns
+      it to its spot. Swapping/sorting slots re-renders the hotbar to match.
+    - Empty hotbar: placing shows the toast "Your hotbar is empty — mine some
+      blocks first!".
+    - `refreshHotbarCounts()` removed — `renderHotbar()` rebuilds badges inline
+      (the owned set changes on mine/place/craft, so structure can change).
 
 ### Key constants
 - Block ids: AIR=0, GRASS=1, DIRT=2, STONE=3, SAND=4, WOOD=5, LEAVES=6,
@@ -237,7 +257,8 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
   (default 4, range 2..8, Piece D) — `RENDER_RADIUS` in main.js reads it.
 - SAVE_VERSION = 2 (do NOT bump — user's save is clean). Save has an optional
   `invOrder` field (Piece E); saves without it migrate to a name-sorted order.
-- Hotbar: 16 placeable slots.
+- Hotbar: 16 slots. Creative = full placeable palette (∞ badges). Survival =
+  dynamic — only owned blocks, in inventory slot order (Piece F).
 - Current world state (Dec 29): only world id 2 "Test World" (seed 645995315,
   survival) remains — Shared World (id 1) and Temp World (id 3) were deleted
   during Piece B testing. Test inventory in it: Grass 101, Stone 23, Wood 6,
@@ -269,6 +290,10 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
   - `9cef727` — docs (CONTINUATION.md for B + D).
   - `3872e52` — hosting prep (render.yaml blueprint + README Render steps).
   - `3dca469` — Piece E (slot-grid inventory).
+  - `2050c76` — docs (Piece E + hosting state).
+  - `9f37da2` — docs (live Render URL).
+  - `1b45948` — Piece F (Minecraft-style survival inventory: owned-only
+    hotbar + grid, clear counts).
 
 ---
 
