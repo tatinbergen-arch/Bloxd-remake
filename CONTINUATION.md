@@ -337,11 +337,10 @@ The assistant verifies programmatically in the **in-app browser** via
 - `sky.js` `createSky(scene, lights)` — lights optional (guarded).
 - Guns: dormant but intact. Do NOT remove or rewire without asking.
 - Hosting: Render service deployed from GitHub (auto-deploy on push to main).
+  **Public URL: `https://bloxd-remake-1.onrender.com`** (Render appended "-1"
+  because `bloxd-remake` was taken; verified serving the latest build).
   Free tier: spins down after ~15 min idle (next visit waits ~30–60 s);
   `world-data.json` is ephemeral there (player saves live in the browser).
-  Exact public URL not yet recorded — ask the user (a fetch of
-  bloxd-remake.onrender.com got 503, likely cold start; the user confirmed
-  the site works on another device).
 - Git: commit after each verified piece so there's always a restore point.
 - Lake location (seed 1337): water around x −64..−60, z −96..−108, y 21..22
   (NOT z −64..−33 as older notes said).
