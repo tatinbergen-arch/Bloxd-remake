@@ -5,15 +5,8 @@
 // materials into other blocks. Counts give mining a purpose and crafting a
 // reason to exist; they persist with the save.
 
-import { AIR, WATER, WOOD, PLANKS, SAND, GLASS, TORCH, getBlock } from './blocks.js';
+import { AIR, WATER, getBlock } from './blocks.js';
 import { getItem } from './items.js';
-
-// Recipes: consume `inputCount` of `input`, produce `outputCount` of `output`.
-export const RECIPES = [
-  { input: WOOD,  inputCount: 1, output: PLANKS, outputCount: 4 },
-  { input: SAND,  inputCount: 2, output: GLASS,  outputCount: 1 },
-  { input: WOOD,  inputCount: 1, output: TORCH,  outputCount: 2 },
-];
 
 // Blocks that can be collected by mining (everything except air/water;
 // bedrock is unbreakable so it never reaches here).
@@ -161,14 +154,6 @@ export class Inventory {
 
   serializeOrder() {
     return [...this.order];
-  }
-
-  // Try to craft a recipe. Returns true if it happened.
-  craft(recipe) {
-    if (!this.has(recipe.input, recipe.inputCount)) return false;
-    this.remove(recipe.input, recipe.inputCount);
-    this.add(recipe.output, recipe.outputCount);
-    return true;
   }
 
   // Total number of distinct block types collected (for the UI header).

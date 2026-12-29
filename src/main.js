@@ -18,8 +18,9 @@ import { settings, loadSettings, saveSettings } from './settings.js';
 import { Network } from './network.js';
 import { AudioEngine } from './audio.js';
 import { Physics } from './physics.js';
-import { Inventory, RECIPES, isCollectible } from './inventory.js';
-import { getItem, isToolKey, TOOL_KEYS, TIERS, itemIconSVG } from './items.js';
+import { Inventory, isCollectible } from './inventory.js';
+import { matchRecipe } from './recipes.js';
+import { getItem, isToolKey, TOOL_KEYS, TIERS, ITEMS, itemIconSVG } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
 import { MobManager } from './mobs.js';
 
@@ -198,6 +199,11 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   selectTool,
   addItem: (key, n) => { inventory.itemAdd(key, n || 1); renderToolBelt(); },
   removeItem: (key, n) => { inventory.itemRemove(key, n || 1); renderToolBelt(); },
+  // Crafting-grid test hooks (Piece G2): inspect/place/clear cells, craft.
+  get craftGrid() { return craftGrid.map((c) => (c ? { ...c } : null)); },
+  placeCraft: (i, desc) => { craftGrid[i] = { ...desc }; renderInventory(); },
+  clearCraft: () => { craftGrid.fill(null); renderInventory(); },
+  doCraft,
   get crack() { return crack; },
   get restoredFromSave() { return restoredFromSave; },
   get network() { return network; },
@@ -1257,9 +1263,13 @@ document.getElementById('btn-quit').addEventListener('click', () => setState('me
 // Inventory & crafting overlay (E)
 // ---------------------------------------------------------------------------
 const invGridEl = document.getElementById('inv-grid');
+const invItemsEl = document.getElementById('inv-items');
 const invSummaryEl = document.getElementById('inv-summary');
 const invHintEl = document.getElementById('inv-hint');
-const craftListEl = document.getElementById('craft-list');
+const craftGridEl = document.getElementById('craft-grid');
+const craftOutputEl = document.getElementById('craft-output');
+const craftHintEl = document.getElementById('craft-hint');
+const craftPickerEl = document.getElementById('craft-picker');
 
 // Slot-grid interaction state: the block id currently "held" for a swap.
 // null = nothing held. Clicking a slot picks it up; clicking another slot
@@ -1293,6 +1303,207 @@ function onInvSlotClick(id) {
   }
   pickedId = null;
   renderInventory();
+}
+
+// ---------------------------------------------------------------------------
+// Crafting grid (Piece G2): Minecraft-style 3×3 shaped crafting. Click a cell,
+// pick an ingredient from the picker, and when the pattern matches a recipe
+// the output appears — click the output to craft. Survival consumes one of
+// each ingredient as it's placed (removing it / closing the menu returns it);
+// creative places everything for free and the grid is just a template.
+// ---------------------------------------------------------------------------
+const craftGrid = new Array(9).fill(null); // cell: null | {kind:'block',id} | {kind:'item',key}
+let craftPickerCell = null; // grid cell the ingredient picker is open for; null = closed
+
+function ingredientName(desc) {
+  return desc.kind === 'block' ? getBlock(desc.id).name : getItem(desc.key).name;
+}
+
+// A small DOM element showing an ingredient (block swatch or item icon).
+function ingredientEl(desc) {
+  const el = document.createElement('div');
+  el.className = 'craft-ingredient';
+  if (desc.kind === 'block') el.appendChild(swatchFor(getBlock(desc.id)));
+  else el.insertAdjacentHTML('beforeend', itemIconSVG(desc.key));
+  return el;
+}
+
+// Ingredients the picker offers: survival = what you own (count > 0),
+// creative = the full palette (every placeable block + every item).
+function craftPickerIngredients() {
+  const list = [];
+  if (gameMode === 'creative') {
+    for (const id of placeableBlocks) list.push({ kind: 'block', id });
+    for (const key of Object.keys(ITEMS)) list.push({ kind: 'item', key });
+  } else {
+    for (const { id, count } of inventory.orderedEntries()) {
+      if (count > 0) list.push({ kind: 'block', id });
+    }
+    for (const key of inventory.ownedItems()) list.push({ kind: 'item', key });
+  }
+  return list;
+}
+
+function closeCraftPicker() {
+  craftPickerCell = null;
+  craftPickerEl.style.display = 'none';
+  craftPickerEl.innerHTML = '';
+}
+
+function renderCraftPicker() {
+  if (craftPickerCell === null) {
+    craftPickerEl.style.display = 'none';
+    return;
+  }
+  craftPickerEl.style.display = '';
+  craftPickerEl.innerHTML = '';
+  const title = document.createElement('div');
+  title.className = 'craft-picker-title';
+  title.textContent = 'Pick an ingredient (click a cell again to remove it):';
+  craftPickerEl.appendChild(title);
+  const grid = document.createElement('div');
+  grid.className = 'craft-picker-grid';
+  for (const ing of craftPickerIngredients()) {
+    const btn = document.createElement('button');
+    btn.className = 'craft-picker-item';
+    btn.type = 'button';
+    let name, count;
+    if (ing.kind === 'block') {
+      const def = getBlock(ing.id);
+      name = def.name;
+      count = inventory.get(ing.id);
+      btn.appendChild(swatchFor(def));
+    } else {
+      name = getItem(ing.key).name;
+      count = inventory.itemGet(ing.key);
+      btn.insertAdjacentHTML('beforeend', itemIconSVG(ing.key));
+    }
+    const span = document.createElement('span');
+    span.textContent = gameMode === 'creative' ? name : `${name} ×${count}`;
+    btn.appendChild(span);
+    if (gameMode !== 'creative' && count <= 0) btn.disabled = true; // all placed on the grid
+    btn.addEventListener('click', () => placeCraftIngredient(ing));
+    grid.appendChild(btn);
+  }
+  craftPickerEl.appendChild(grid);
+  const cancel = document.createElement('button');
+  cancel.className = 'craft-picker-cancel';
+  cancel.type = 'button';
+  cancel.textContent = 'Cancel';
+  cancel.addEventListener('click', () => { closeCraftPicker(); renderInventory(); });
+  craftPickerEl.appendChild(cancel);
+}
+
+function placeCraftIngredient(ing) {
+  const i = craftPickerCell;
+  if (i === null || craftGrid[i] !== null) return;
+  if (gameMode !== 'creative') {
+    // Consume one from the inventory as it goes onto the grid.
+    if (ing.kind === 'block') {
+      if (!inventory.has(ing.id, 1)) return;
+      inventory.remove(ing.id, 1);
+    } else {
+      if (!inventory.itemHas(ing.key, 1)) return;
+      inventory.itemRemove(ing.key, 1);
+    }
+  }
+  craftGrid[i] = { ...ing };
+  audio.uiClick();
+  closeCraftPicker();
+  renderInventory();
+}
+
+function onCraftCellClick(i) {
+  if (craftPickerCell !== null) { closeCraftPicker(); renderInventory(); return; }
+  if (craftGrid[i] !== null) {
+    // Remove: the ingredient goes back to the inventory (survival only —
+    // creative never consumed it).
+    const cell = craftGrid[i];
+    if (gameMode !== 'creative') {
+      if (cell.kind === 'block') inventory.add(cell.id, 1);
+      else inventory.itemAdd(cell.key, 1);
+    }
+    craftGrid[i] = null;
+    audio.uiClick();
+    renderInventory();
+    return;
+  }
+  craftPickerCell = i; // empty cell: open the ingredient picker for it
+  audio.uiClick();
+  renderInventory();
+}
+
+// Give every grid cell's ingredient back (survival) and clear the grid.
+// Called when the inventory closes — nothing may be lost by closing the menu.
+function returnCraftGrid() {
+  for (let i = 0; i < 9; i++) {
+    const cell = craftGrid[i];
+    if (!cell) continue;
+    if (gameMode !== 'creative') {
+      if (cell.kind === 'block') inventory.add(cell.id, 1);
+      else inventory.itemAdd(cell.key, 1);
+    }
+    craftGrid[i] = null;
+  }
+}
+
+function doCraft() {
+  const recipe = matchRecipe(craftGrid);
+  if (!recipe) return;
+  const out = recipe.output;
+  if (out.kind === 'block') inventory.add(out.id, out.count);
+  else inventory.itemAdd(out.key, out.count);
+  // Survival ingredients were consumed when placed, so crafting just clears
+  // the grid; creative's grid was never consumed either.
+  craftGrid.fill(null);
+  audio.uiClick();
+  showToast(`Crafted ${out.count}× ${ingredientName(out)}`);
+  renderHotbar();   // inputs consumed / output added
+  renderToolBelt(); // a crafted tool appears on the belt
+  renderInventory();
+}
+
+function renderCrafting() {
+  // The 3×3 grid of placeable cells.
+  craftGridEl.innerHTML = '';
+  for (let i = 0; i < 9; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'craft-cell' + (craftPickerCell === i ? ' picking' : '');
+    if (craftGrid[i]) cell.appendChild(ingredientEl(craftGrid[i]));
+    cell.title = craftGrid[i] ? `${ingredientName(craftGrid[i])} — click to remove` : 'Click to place an ingredient';
+    cell.addEventListener('click', () => onCraftCellClick(i));
+    craftGridEl.appendChild(cell);
+  }
+
+  // Output slot: shows the matching recipe's result; click it to craft.
+  const recipe = matchRecipe(craftGrid);
+  craftOutputEl.innerHTML = '';
+  craftOutputEl.classList.toggle('ready', !!recipe);
+  if (recipe) {
+    craftOutputEl.appendChild(ingredientEl(recipe.output));
+    if (recipe.output.count > 1) {
+      const c = document.createElement('span');
+      c.className = 'count';
+      c.textContent = String(recipe.output.count);
+      craftOutputEl.appendChild(c);
+    }
+    craftOutputEl.title = `${recipe.output.count}× ${ingredientName(recipe.output)} — click to craft!`;
+  } else {
+    const q = document.createElement('span');
+    q.className = 'craft-output-question';
+    q.textContent = '?';
+    craftOutputEl.appendChild(q);
+    craftOutputEl.title = 'No recipe matches the grid yet';
+  }
+
+  const filled = craftGrid.filter((c) => c !== null).length;
+  craftHintEl.textContent = recipe
+    ? `${ingredientName(recipe.output)} — click the output to craft!`
+    : filled === 0
+      ? 'Place ingredients in the grid — a matching recipe appears here.'
+      : 'No recipe matches yet. Keep placing ingredients…';
+
+  renderCraftPicker();
 }
 
 function renderInventory() {
@@ -1333,40 +1544,47 @@ function renderInventory() {
     ? `Picked up ${getBlock(pickedId).name} — click another slot to swap, click it again (or Esc) to cancel`
     : 'Click a slot to pick it up, then click another slot to swap their places.';
 
-  // Crafting recipes: enabled only when the inputs are available.
-  craftListEl.innerHTML = '';
-  for (const recipe of RECIPES) {
-    const inDef = getBlock(recipe.input);
-    const outDef = getBlock(recipe.output);
-    const row = document.createElement('div');
-    row.className = 'craft-row';
-    const text = document.createElement('div');
-    text.className = 'recipe-text';
-    text.append(document.createTextNode(`${recipe.inputCount}× ${inDef.name} → `));
-    const out = document.createElement('b');
-    out.textContent = `${recipe.outputCount}× ${outDef.name}`;
-    text.appendChild(out);
-    const btn = document.createElement('button');
-    btn.className = 'craft-btn';
-    btn.textContent = 'Craft';
-    btn.disabled = !inventory.has(recipe.input, recipe.inputCount);
-    btn.addEventListener('click', () => {
-      if (inventory.craft(recipe)) {
-        audio.uiClick();
-        showToast(`Crafted ${recipe.outputCount}× ${outDef.name}`);
-        renderHotbar(); // inputs consumed / output added
-        renderInventory();
+  // Items & Tools: everything you own that isn't a block (Piece G). Tools
+  // can be selected right here — same as clicking them on the tool belt.
+  invItemsEl.innerHTML = '';
+  const ownedItems = inventory.ownedItems();
+  if (ownedItems.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'inv-empty';
+    empty.textContent = 'No items yet — craft some tools!';
+    invItemsEl.appendChild(empty);
+  } else {
+    for (const key of ownedItems) {
+      const def = getItem(key);
+      const slot = document.createElement('div');
+      const isTool = isToolKey(key);
+      slot.className = 'inv-slot' + (isTool && selectedToolKey === key ? ' picked' : '');
+      slot.title = `${def.name}: ${inventory.itemGet(key)}` + (isTool ? ' — click to select for mining' : '');
+      slot.insertAdjacentHTML('beforeend', itemIconSVG(key));
+      const countEl = document.createElement('div');
+      countEl.className = 'count';
+      countEl.textContent = String(inventory.itemGet(key));
+      slot.appendChild(countEl);
+      if (isTool) {
+        slot.addEventListener('click', () => {
+          selectTool(selectedToolKey === key ? null : key);
+          audio.uiClick();
+          renderInventory();
+        });
       }
-    });
-    row.append(swatchFor(inDef), text, swatchFor(outDef), btn);
-    craftListEl.appendChild(row);
+      invItemsEl.appendChild(slot);
+    }
   }
+
+  // The 3×3 crafting grid + output + hint (see renderCrafting above).
+  renderCrafting();
 }
 
 function openInventory() {
   if (state !== 'playing') return;
   inventoryOpen = true;
   pickedId = null; // never reopen with a slot "held"
+  closeCraftPicker(); // never reopen with the ingredient picker open
   renderInventory();
   setState('paused');
   audio.uiClick();
@@ -1376,6 +1594,8 @@ function openInventory() {
 function closeInventory() {
   if (!inventoryOpen) return;
   inventoryOpen = false;
+  returnCraftGrid(); // nothing may be lost by closing the menu
+  closeCraftPicker();
   setState('playing');
   player.requestLock(); // best effort; no-drag mouse look works without it
   audio.uiClick();
@@ -1383,6 +1603,11 @@ function closeInventory() {
 }
 
 document.getElementById('btn-inv-close').addEventListener('click', closeInventory);
+
+// Clicking the crafting output crafts the matched recipe.
+craftOutputEl.addEventListener('click', () => {
+  if (matchRecipe(craftGrid)) doCraft();
+});
 
 // Tidy button: sort the slot grid alphabetically by block name.
 document.getElementById('btn-inv-sort').addEventListener('click', () => {
@@ -1491,7 +1716,8 @@ window.addEventListener('keydown', (e) => {
   if (state === 'playing') pauseGame();
   else if (state === 'paused') {
     if (inventoryOpen) {
-      if (pickedId !== null) { pickedId = null; renderInventory(); } // cancel pick-up
+      if (craftPickerCell !== null) closeCraftPicker(); // cancel ingredient picking
+      else if (pickedId !== null) { pickedId = null; renderInventory(); } // cancel pick-up
       else closeInventory();
     } else resumeGame();
   }
