@@ -44,6 +44,11 @@ const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+// J1: ACES filmic tone mapping — highlights roll off like film instead of
+// clipping, and midtones get a subtle contrast/saturation curve. Exposure
+// compensates for ACES' midtone darkening (tuned against pixel measurements).
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.25;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY_HORIZON);

@@ -83,6 +83,11 @@ export function createSky(scene, lights) {
       void main() {
         float h = clamp(normalize(vPos).y, 0.0, 1.0);
         gl_FragColor = vec4(mix(horizonColor, topColor, pow(h, 0.55)), 1.0);
+        // J1: run the sky through the same tone mapping + output color space
+        // conversion as every other material, so the dome matches the fogged
+        // geometry exactly at the horizon (fog is mixed in output space too).
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }`,
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(220, 24, 12), skyMat);

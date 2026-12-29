@@ -809,6 +809,102 @@ function lightFactor(sky, blk) {
   return [Math.max(sf, bf), Math.max(sf, bf * 0.93), Math.max(sf, bf * 0.84)];
 }
 
+// ---------------------------------------------------------------------------
+// Smooth lighting (J1): instead of one flat light sample per face, average
+// the light around each face corner. For every corner we sample the four
+// blocks that touch it on the neighbour side of the face (the neighbour
+// itself, its two edge neighbours, and the diagonal). Opaque blocks are
+// excluded from the average — AO already darkens corners that hug solids.
+// Result: soft per-corner gradients — torchlight falls off smoothly and
+// cave/overhang edges blend instead of stepping block-by-block.
+//
+// Samples are memoised per chunk mesh in a 1-block-halo grid (chunk-local
+// coords), so the ~9 samples a face needs are mostly cache hits.
+// ---------------------------------------------------------------------------
+const HALO = CHUNK_SIZE + 2;
+// key = ((lx + 1) * HALO + (lz + 1)) * WORLD_HEIGHT + y  (lx/lz in -1..CHUNK_SIZE)
+const smoothLightCache = new Float32Array(HALO * HALO * WORLD_HEIGHT * 3);
+const smoothLightState = new Uint8Array(HALO * HALO * WORLD_HEIGHT); // 0 fresh, 1 opaque, 2 cached
+// Per-face scratch: 3x3 grid of light factors around the face's neighbour block.
+const faceLightGrid = new Float32Array(9 * 3);
+const faceOpaqueGrid = new Uint8Array(9);
+const cornerLightRGB = new Float32Array(12); // output: 4 corners × (r, g, b)
+
+function computeFaceSmoothLights(world, chunk, wx, y, wz, face) {
+  const [nx, ny, nz] = face.dir;
+  const tangents = [];
+  for (let a = 0; a < 3; a++) if (face.dir[a] === 0) tangents.push(a);
+  const [t1, t2] = tangents;
+  const bx = wx + nx, by = y + ny, bz = wz + nz;
+  const minX = chunk.cx * CHUNK_SIZE, minZ = chunk.cz * CHUNK_SIZE;
+  faceOpaqueGrid.fill(0); // per-face scratch — stale opaque marks would poison later faces
+
+  // Fill the 3x3 sample grid around the neighbour block (bx, by, bz).
+  for (let a = -1; a <= 1; a++) {
+    for (let b = -1; b <= 1; b++) {
+      const gi = (a + 1) * 3 + (b + 1);
+      let px = bx, py = by, pz = bz;
+      if (a !== 0) { if (t1 === 0) px += a; else if (t1 === 1) py += a; else pz += a; }
+      if (b !== 0) { if (t2 === 0) px += b; else if (t2 === 1) py += b; else pz += b; }
+
+      const lx = px - minX, lz = pz - minZ;
+      if (lx >= -1 && lx <= CHUNK_SIZE && lz >= -1 && lz <= CHUNK_SIZE && py >= 0 && py < WORLD_HEIGHT) {
+        const key = ((lx + 1) * HALO + (lz + 1)) * WORLD_HEIGHT + py;
+        const st = smoothLightState[key];
+        if (st === 1) { faceOpaqueGrid[gi] = 1; continue; }
+        if (st === 2) {
+          faceLightGrid[gi * 3] = smoothLightCache[key * 3];
+          faceLightGrid[gi * 3 + 1] = smoothLightCache[key * 3 + 1];
+          faceLightGrid[gi * 3 + 2] = smoothLightCache[key * 3 + 2];
+          continue;
+        }
+        // Not cached yet — compute and memoise.
+        if (lightAttenuation(world.getBlock(px, py, pz)) < 0) {
+          smoothLightState[key] = 1;
+          faceOpaqueGrid[gi] = 1;
+          continue;
+        }
+        const f = lightFactor(world.getSkyLight(px, py, pz), world.getBlockLight(px, py, pz));
+        smoothLightCache[key * 3] = f[0];
+        smoothLightCache[key * 3 + 1] = f[1];
+        smoothLightCache[key * 3 + 2] = f[2];
+        smoothLightState[key] = 2;
+        faceLightGrid[gi * 3] = f[0];
+        faceLightGrid[gi * 3 + 1] = f[1];
+        faceLightGrid[gi * 3 + 2] = f[2];
+      } else {
+        // Outside the halo (never happens for face sampling; kept safe):
+        // direct sample, treated as a light source.
+        const f = lightFactor(world.getSkyLight(px, py, pz), world.getBlockLight(px, py, pz));
+        faceLightGrid[gi * 3] = f[0];
+        faceLightGrid[gi * 3 + 1] = f[1];
+        faceLightGrid[gi * 3 + 2] = f[2];
+      }
+    }
+  }
+
+  // Average the samples touching each corner into cornerLightRGB.
+  for (let i = 0; i < 4; i++) {
+    const c = face.corners[i];
+    const o1 = c[t1] * 2 - 1, o2 = c[t2] * 2 - 1;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let k = 0; k < 4; k++) {
+      const a = (k === 1 || k === 3) ? o1 : 0;
+      const bb = k >= 2 ? o2 : 0;
+      const gi = (a + 1) * 3 + (bb + 1);
+      if (faceOpaqueGrid[gi]) continue;
+      r += faceLightGrid[gi * 3];
+      g += faceLightGrid[gi * 3 + 1];
+      b += faceLightGrid[gi * 3 + 2];
+      n++;
+    }
+    if (n === 0) { r = g = b = LIGHT_FLOOR; } else { r /= n; g /= n; b /= n; }
+    cornerLightRGB[i * 3] = r;
+    cornerLightRGB[i * 3 + 1] = g;
+    cornerLightRGB[i * 3 + 2] = b;
+  }
+}
+
 function vertexAO(world, wx, wy, wz, face, corner) {
   const [nx, ny, nz] = face.dir;
   // The two axes that lie in the face plane.
@@ -868,6 +964,7 @@ export function buildChunkGeometry(world, chunk) {
   const opaque = { positions: [], normals: [], colors: [], uvs: [], indices: [] };
   const plants = { positions: [], normals: [], colors: [], uvs: [], indices: [] };
   const water = { positions: [], normals: [], colors: [], uvs: [], indices: [] };
+  smoothLightState.fill(0); // fresh smooth-lighting sample cache for this chunk
 
   function emit(target, corners, nx, ny, nz, colArr, uvArr) {
     const base = target.positions.length / 3;
@@ -914,11 +1011,14 @@ export function buildChunkGeometry(world, chunk) {
             if (neighbor !== AIR) continue;
             const corners = face.corners.map(c => [wx + c[0], y + c[1], wz + c[2]]);
             const s = face.shade;
-            const [lr, lg, lb] = lightFactor(
-              world.getSkyLight(wx + dx, y + dy, wz + dz),
-              world.getBlockLight(wx + dx, y + dy, wz + dz));
+            computeFaceSmoothLights(world, chunk, wx, y, wz, face);
             const uvs = face.uvs.map(([u, v]) => atlasUV(tileForFace(block, fi), u, v));
-            emit(water, corners, dx, dy, dz, [s*lr, s*lg, s*lb, s*lr, s*lg, s*lb, s*lr, s*lg, s*lb, s*lr, s*lg, s*lb], uvs);
+            emit(water, corners, dx, dy, dz, [
+              s * cornerLightRGB[0], s * cornerLightRGB[1], s * cornerLightRGB[2],
+              s * cornerLightRGB[3], s * cornerLightRGB[4], s * cornerLightRGB[5],
+              s * cornerLightRGB[6], s * cornerLightRGB[7], s * cornerLightRGB[8],
+              s * cornerLightRGB[9], s * cornerLightRGB[10], s * cornerLightRGB[11]
+            ], uvs);
           }
           continue;
         }
@@ -932,13 +1032,13 @@ export function buildChunkGeometry(world, chunk) {
           if (!shouldRenderFace(id, neighbor)) continue;
           const corners = face.corners.map(c => [wx + c[0], y + c[1], wz + c[2]]);
           const uvs = face.uvs.map(([u, v]) => atlasUV(tileForFace(block, fi), u, v));
-          const [lr, lg, lb] = lightFactor(
-            world.getSkyLight(wx + dx, y + dy, wz + dz),
-            world.getBlockLight(wx + dx, y + dy, wz + dz));
+          // Smooth lighting (J1): per-corner light averages instead of one
+          // flat sample — soft gradients at torch/cave edges.
+          computeFaceSmoothLights(world, chunk, wx, y, wz, face);
           const cols = [];
           for (let i = 0; i < 4; i++) {
             const s = face.shade * vertexAO(world, wx, y, wz, face, face.corners[i]);
-            cols.push(s * lr, s * lg, s * lb);
+            cols.push(s * cornerLightRGB[i * 3], s * cornerLightRGB[i * 3 + 1], s * cornerLightRGB[i * 3 + 2]);
           }
           emit(opaque, corners, dx, dy, dz, cols, uvs);
         }
