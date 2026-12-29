@@ -207,6 +207,10 @@ export class Chunk {
     this.cx = cx;
     this.cz = cz;
     this.data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
+    // Per-chunk light channels (0..15). Streaming-friendly: light lives and
+    // dies with the chunk, and BFS spreads across chunk borders on demand.
+    this.lightSky = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
+    this.lightBlock = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
     this.mesh = null;
     this.plantMesh = null;
     this.waterMesh = null;
@@ -238,30 +242,48 @@ export class World {
     // Player edits only ("x,y,z" -> block id). Terrain is deterministic
     // from the seed, so saving this diff is all we need to restore a world.
     this.mods = new Map();
-    // Lighting: global flat arrays indexed by world position (built lazily by
-    // _buildGlobalIndices). blockIndex mirrors block ids for fast BFS lookups;
-    // lightSky / lightBlock hold 0..15 light levels. _lightOn gates dynamic
-    // refreshes so world generation doesn't trigger them.
-    this.blockIndex = null;
-    this.lightSky = null;
-    this.lightBlock = null;
+    // Lighting lives per-chunk (chunk.lightSky / chunk.lightBlock). _lightOn
+    // gates dynamic refreshes so world generation doesn't trigger them.
     this._lightOn = false;
-    this._lminX = 0; this._lminZ = 0; this._lwx = 0; this._lwz = 0;
+    // Chunk streaming: chunks within streamRadius of the player are kept
+    // generated; chunks beyond disposeRadius are unloaded. 0 disables
+    // streaming (finite world, generated once via generateArea).
+    this.streamRadius = 0;
+    this.disposeRadius = 0;
+    // Hooks set by main.js: _onBlockChanged (physics), _onChunkReady (register
+    // terrain water), _onChunkDisposed (dispose meshes + forget water state).
+    this._onBlockChanged = null;
+    this._onChunkReady = null;
+    this._onChunkDisposed = null;
   }
 
   key(cx, cz) {
     return cx + ',' + cz;
   }
 
-  getChunk(cx, cz) {
+  // Chunk containing a world position, or null if not generated.
+  _chunkAt(x, z) {
+    return this.chunks.get(this.key(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)));
+  }
+
+  // Full generation pipeline for one chunk: terrain -> trees -> saved edits.
+  // Idempotent: returns the existing chunk if it's already generated.
+  ensureChunk(cx, cz) {
     const k = this.key(cx, cz);
     let chunk = this.chunks.get(k);
-    if (!chunk) {
-      chunk = new Chunk(cx, cz);
-      this.generateChunk(chunk);
-      this.chunks.set(k, chunk);
-    }
+    if (chunk) return chunk;
+    chunk = new Chunk(cx, cz);
+    this.generateChunk(chunk);
+    this.chunks.set(k, chunk);
+    this.decorateChunk(chunk);      // trees (trunks in this chunk + canopy fills)
+    this.applyModsToChunk(chunk);   // replay saved edits that fall in this chunk
+    this.markDirtyAround(cx, cz);   // neighbours assumed air here — re-mesh them
+    if (this._onChunkReady) this._onChunkReady(chunk);
     return chunk;
+  }
+
+  getChunk(cx, cz) {
+    return this.ensureChunk(cx, cz);
   }
 
   // Global block lookup in world coordinates.
@@ -285,10 +307,6 @@ export class World {
     const oldId = chunk.get(lx, y, lz);
     chunk.set(lx, y, lz, id);
     if (record) this.mods.set(x + ',' + y + ',' + z, id);
-    // Keep the global block index in sync so lighting BFS sees the change.
-    if (this.blockIndex && this._inLightBounds(x, y, z)) {
-      this.blockIndex[this._lidx(x, y, z)] = id;
-    }
     this.markDirtyAround(cx, cz);
     if (this._lightOn) this.refreshLight(x, y, z);
     // Physics hook (falling sand / flowing water). Set by main.js.
@@ -299,6 +317,9 @@ export class World {
 
   // Re-apply a saved diff on a freshly generated world.
   // mods: iterable of ["x,y,z", blockId] pairs.
+  // Every replayed edit is RE-RECORDED into this.mods: the save file is
+  // rewritten from world.mods on every autosave, so without this the edits
+  // from previous sessions would be wiped by the first save after a reload.
   // Lighting refreshes are suspended during the batch, then one global
   // recompute runs at the end (much cheaper than N local refreshes).
   applyMods(mods) {
@@ -306,10 +327,23 @@ export class World {
     this._lightOn = false;
     for (const [k, id] of mods) {
       const [x, y, z] = k.split(',').map(Number);
-      this.setBlock(x, y, z, id); // no re-recording: already part of the save
+      this.setBlock(x, y, z, id, true);
     }
     this._lightOn = wasOn;
     if (wasOn) this.computeAllLight();
+  }
+
+  // Replay the saved edits that fall inside one chunk (used when a chunk is
+  // generated on the fly by the streaming system).
+  applyModsToChunk(chunk) {
+    if (this.mods.size === 0) return;
+    const minX = chunk.cx * CHUNK_SIZE, minZ = chunk.cz * CHUNK_SIZE;
+    for (const [k, id] of this.mods) {
+      const [x, y, z] = k.split(',').map(Number);
+      if (x >= minX && x < minX + CHUNK_SIZE && z >= minZ && z < minZ + CHUNK_SIZE) {
+        this.setBlock(x, y, z, id); // already recorded — don't re-record
+      }
+    }
   }
 
   markDirtyAround(cx, cz) {
@@ -324,63 +358,105 @@ export class World {
   // ---------------------------------------------------------------------------
   // Lighting
   // ---------------------------------------------------------------------------
-  // Two light channels stored in flat global arrays: skylight (from the sun,
-  // computed as vertical columns + flood spread) and block light (torches).
-  // The mesher samples max(sky, block) per face. Day/night dimming is handled
-  // separately by the scene lights, so baked light is a static "shelter" factor.
+  // Two light channels stored per-chunk (chunk.lightSky / chunk.lightBlock):
+  // skylight (from the sun, computed as vertical columns + flood spread) and
+  // block light (torches). The mesher samples max(sky, block) per face.
+  // Day/night dimming is handled separately by the scene lights, so baked
+  // light is a static "shelter" factor.
+  //
+  // Because light lives on the chunks, it follows chunk streaming: a freshly
+  // generated chunk seeds its own columns, bleeds light in from existing
+  // neighbours and flood-spreads; unloading a chunk drops its light with it.
 
-  // Flat index for a world position within the light arrays.
-  _lidx(x, y, z) {
-    return ((y * this._lwz) + (z - this._lminZ)) * this._lwx + (x - this._lminX);
-  }
-
-  _inLightBounds(x, y, z) {
-    return x >= this._lminX && x < this._lminX + this._lwx &&
-           z >= this._lminZ && z < this._lminZ + this._lwz &&
-           y >= 0 && y < WORLD_HEIGHT;
-  }
-
-  // Allocate the global light/block arrays once, sized to the generated world,
-  // and fill blockIndex from the chunk data.
-  _buildGlobalIndices() {
-    if (this.blockIndex) return;
-    let minCX = Infinity, maxCX = -Infinity, minCZ = Infinity, maxCZ = -Infinity;
-    for (const c of this.chunks.values()) {
-      if (c.cx < minCX) minCX = c.cx;
-      if (c.cx > maxCX) maxCX = c.cx;
-      if (c.cz < minCZ) minCZ = c.cz;
-      if (c.cz > maxCZ) maxCZ = c.cz;
-    }
-    if (!Number.isFinite(minCX)) return; // no chunks yet
-    this._lminX = minCX * CHUNK_SIZE;
-    this._lminZ = minCZ * CHUNK_SIZE;
-    this._lwx = (maxCX - minCX + 1) * CHUNK_SIZE;
-    this._lwz = (maxCZ - minCZ + 1) * CHUNK_SIZE;
-    const n = this._lwx * this._lwz * WORLD_HEIGHT;
-    this.blockIndex = new Uint8Array(n);
-    this.lightSky = new Uint8Array(n);
-    this.lightBlock = new Uint8Array(n);
-    for (const c of this.chunks.values()) {
-      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
-        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-          const x = c.cx * CHUNK_SIZE + lx;
-          const z = c.cz * CHUNK_SIZE + lz;
-          for (let y = 0; y < WORLD_HEIGHT; y++) {
-            this.blockIndex[this._lidx(x, y, z)] = c.data[c.index(lx, y, lz)];
+  // Clear one chunk's light arrays and re-seed it from its own data:
+  // vertical skylight columns + emissive blocks. Seeds are pushed as flat
+  // [x,y,z, ...] entries onto the caller's queues.
+  _seedChunkLight(chunk, skyQ, blockQ) {
+    chunk.lightSky.fill(0);
+    chunk.lightBlock.fill(0);
+    const baseX = chunk.cx * CHUNK_SIZE, baseZ = chunk.cz * CHUNK_SIZE;
+    for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const x = baseX + lx, z = baseZ + lz;
+        // 1. Skylight: scan the column from the top until an opaque block.
+        let level = SKY_MAX;
+        for (let y = WORLD_HEIGHT - 1; y >= 0; y--) {
+          const li = chunk.index(lx, y, lz);
+          const att = columnAttenuation(chunk.data[li]);
+          if (att < 0) break;
+          level -= att;
+          if (level <= 0) break;
+          if (chunk.lightSky[li] < level) {
+            chunk.lightSky[li] = level;
+            skyQ.push(x, y, z);
+          }
+        }
+        // 2. Block light: seed every emissive block (torches).
+        for (let y = 0; y < WORLD_HEIGHT; y++) {
+          const li = chunk.index(lx, y, lz);
+          const em = getLightEmission(chunk.data[li]);
+          if (em > 0 && chunk.lightBlock[li] < em) {
+            chunk.lightBlock[li] = em;
+            blockQ.push(x, y, z);
           }
         }
       }
     }
   }
 
+  // Bleed light in from neighbouring chunks across one chunk's borders:
+  // every border cell adjacent to an existing neighbour is seeded with
+  // (neighbour light - 1). Used when a chunk is generated next to existing
+  // ones so its edges match the surrounding light immediately.
+  _seedLightFromNeighbours(chunk, skyQ, blockQ) {
+    const minX = chunk.cx * CHUNK_SIZE, minZ = chunk.cz * CHUNK_SIZE;
+    const seedFrom = (bx, by, bz) => {
+      if (by < 0 || by >= WORLD_HEIGHT) return;
+      const cli = chunk.index(bx - minX, by, bz - minZ);
+      for (let d = 0; d < 6; d++) {
+        const nx = bx + NEIGHBOR_OFFSETS[d][0];
+        const ny = by + NEIGHBOR_OFFSETS[d][1];
+        const nz = bz + NEIGHBOR_OFFSETS[d][2];
+        if (ny < 0 || ny >= WORLD_HEIGHT) continue;
+        const ncx = Math.floor(nx / CHUNK_SIZE), ncz = Math.floor(nz / CHUNK_SIZE);
+        if (ncx === chunk.cx && ncz === chunk.cz) continue; // inside — spread handles it
+        const nc = this.chunks.get(this.key(ncx, ncz));
+        if (!nc) continue;
+        const nli = nc.index(nx - ncx * CHUNK_SIZE, ny, nz - ncz * CHUNK_SIZE);
+        const outSky = nc.lightSky[nli];
+        if (outSky > 1 && outSky - 1 > chunk.lightSky[cli]) {
+          chunk.lightSky[cli] = outSky - 1;
+          skyQ.push(bx, by, bz);
+        }
+        const outBlk = nc.lightBlock[nli];
+        if (outBlk > 1 && outBlk - 1 > chunk.lightBlock[cli]) {
+          chunk.lightBlock[cli] = outBlk - 1;
+          blockQ.push(bx, by, bz);
+        }
+      }
+    };
+    for (let yy = 0; yy < WORLD_HEIGHT; yy++) {
+      for (let t = 0; t < CHUNK_SIZE; t++) {
+        seedFrom(minX, yy, minZ + t);
+        seedFrom(minX + CHUNK_SIZE - 1, yy, minZ + t);
+        seedFrom(minX + t, yy, minZ);
+        seedFrom(minX + t, yy, minZ + CHUNK_SIZE - 1);
+      }
+    }
+  }
+
   getSkyLight(x, y, z) {
-    if (!this.lightSky || !this._inLightBounds(x, y, z)) return 0;
-    return this.lightSky[this._lidx(x, y, z)];
+    if (y < 0 || y >= WORLD_HEIGHT) return 0;
+    const c = this._chunkAt(x, z);
+    if (!c) return 0;
+    return c.lightSky[c.index(x - c.cx * CHUNK_SIZE, y, z - c.cz * CHUNK_SIZE)];
   }
 
   getBlockLight(x, y, z) {
-    if (!this.lightBlock || !this._inLightBounds(x, y, z)) return 0;
-    return this.lightBlock[this._lidx(x, y, z)];
+    if (y < 0 || y >= WORLD_HEIGHT) return 0;
+    const c = this._chunkAt(x, z);
+    if (!c) return 0;
+    return c.lightBlock[c.index(x - c.cx * CHUNK_SIZE, y, z - c.cz * CHUNK_SIZE)];
   }
 
   getLight(x, y, z) {
@@ -390,174 +466,113 @@ export class World {
   // Turn lighting on and compute it for the whole world. Called once after
   // terrain generation + decoration + any saved/server edits are applied.
   enableLighting() {
-    this._buildGlobalIndices();
     this._lightOn = true;
     this.computeAllLight();
   }
 
-  // Flood-spread one light channel. `queue` is a flat [x,y,z, x,y,z, ...] list
-  // of seeds. `region` (optional) restricts writes to a box (used for local
-  // refreshes); reads are unrestricted so light can bleed in from outside.
-  _spreadLight(queue, lightArr, region) {
+  // Flood-spread one light channel. `queue` is a flat [x,y,z, x,y,z, ...]
+  // list of seeds. `channel` is 'lightSky' or 'lightBlock' (property access
+  // on chunks). `box` (optional, chunk coords {minCX,maxCX,minCZ,maxCZ})
+  // restricts WRITES; reads are unrestricted so light bleeds in from outside.
+  // Missing neighbour chunks are impassable (skipped).
+  _spreadLight(queue, channel, box) {
     let head = 0;
     while (head < queue.length) {
       const x = queue[head], y = queue[head + 1], z = queue[head + 2];
       head += 3;
-      const L = lightArr[this._lidx(x, y, z)];
+      const src = this._chunkAt(x, z);
+      if (!src) continue;
+      const sli = src.index(x - src.cx * CHUNK_SIZE, y, z - src.cz * CHUNK_SIZE);
+      const L = src[channel][sli];
       if (L <= 1) continue;
       for (let d = 0; d < 6; d++) {
         const nx = x + NEIGHBOR_OFFSETS[d][0];
         const ny = y + NEIGHBOR_OFFSETS[d][1];
         const nz = z + NEIGHBOR_OFFSETS[d][2];
         if (ny < 0 || ny >= WORLD_HEIGHT) continue;
-        if (!this._inLightBounds(nx, ny, nz)) continue;
-        const nid = this.blockIndex[this._lidx(nx, ny, nz)];
-        const att = lightAttenuation(nid);
+        const ncx = Math.floor(nx / CHUNK_SIZE), ncz = Math.floor(nz / CHUNK_SIZE);
+        if (box && (ncx < box.minCX || ncx > box.maxCX || ncz < box.minCZ || ncz > box.maxCZ)) continue;
+        const dst = this.chunks.get(this.key(ncx, ncz));
+        if (!dst) continue;
+        const dli = dst.index(nx - ncx * CHUNK_SIZE, ny, nz - ncz * CHUNK_SIZE);
+        const att = lightAttenuation(dst.data[dli]);
         if (att < 0) continue; // opaque blocks stop light
         const nl = L - att;
         if (nl <= 0) continue;
-        if (region && (nx < region.minX || nx > region.maxX || nz < region.minZ || nz > region.maxZ)) continue;
-        const nli = this._lidx(nx, ny, nz);
-        if (lightArr[nli] < nl) {
-          lightArr[nli] = nl;
+        if (dst[channel][dli] < nl) {
+          dst[channel][dli] = nl;
           queue.push(nx, ny, nz);
         }
       }
     }
   }
 
-  // Full-world recompute of both light channels.
+  // Full-world recompute of both light channels (load + batch edits).
+  // Two passes: seed every chunk from its own data, then spread everything
+  // together so light crosses chunk borders.
   computeAllLight() {
-    this._buildGlobalIndices();
-    if (!this.lightSky) return;
-    this.lightSky.fill(0);
-    this.lightBlock.fill(0);
     const skyQ = [], blockQ = [];
-    // 1. Skylight: scan each column from the top until an opaque block.
     for (const c of this.chunks.values()) {
-      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
-        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-          const x = c.cx * CHUNK_SIZE + lx;
-          const z = c.cz * CHUNK_SIZE + lz;
-          let level = SKY_MAX;
-          for (let y = WORLD_HEIGHT - 1; y >= 0; y--) {
-            const id = c.data[c.index(lx, y, lz)];
-            const att = columnAttenuation(id);
-            if (att < 0) break;
-            level -= att;
-            if (level <= 0) break;
-            const li = this._lidx(x, y, z);
-            if (this.lightSky[li] < level) {
-              this.lightSky[li] = level;
-              skyQ.push(x, y, z);
-            }
-          }
-        }
-      }
+      this._seedChunkLight(c, skyQ, blockQ);
     }
-    // 2. Block light: seed every emissive block (torches).
-    for (const c of this.chunks.values()) {
-      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
-        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-          const x = c.cx * CHUNK_SIZE + lx;
-          const z = c.cz * CHUNK_SIZE + lz;
-          for (let y = 0; y < WORLD_HEIGHT; y++) {
-            const em = getLightEmission(c.data[c.index(lx, y, lz)]);
-            if (em > 0) {
-              const li = this._lidx(x, y, z);
-              if (this.lightBlock[li] < em) {
-                this.lightBlock[li] = em;
-                blockQ.push(x, y, z);
-              }
-            }
-          }
-        }
-      }
-    }
-    this._spreadLight(skyQ, this.lightSky, null);
-    this._spreadLight(blockQ, this.lightBlock, null);
+    this._spreadLight(skyQ, 'lightSky', null);
+    this._spreadLight(blockQ, 'lightBlock', null);
   }
 
-  // Local recompute around a single edited block: refreshes a 3x3-chunk box
-  // (torches reach ~14 blocks, well inside the 24-block half-width). Light
-  // bleeds in across the box edges from the surrounding (still-correct) light.
+  // Local recompute around a single edited block: refreshes the 3x3-chunk
+  // box around it (torches reach ~14 blocks, well inside the 24-block
+  // half-width). Light bleeds in across the box edges from the surrounding
+  // (still-correct) light.
   refreshLight(x, y, z) {
-    if (!this.lightSky) return;
     const ecx = Math.floor(x / CHUNK_SIZE), ecz = Math.floor(z / CHUNK_SIZE);
-    const minX = (ecx - 1) * CHUNK_SIZE, minZ = (ecz - 1) * CHUNK_SIZE;
-    const maxX = minX + 3 * CHUNK_SIZE - 1, maxZ = minZ + 3 * CHUNK_SIZE - 1;
-    const region = { minX, maxX, minZ, maxZ };
-    // 1. Clear the box.
-    for (let yy = 0; yy < WORLD_HEIGHT; yy++) {
-      for (let zz = minZ; zz <= maxZ; zz++) {
-        for (let xx = minX; xx <= maxX; xx++) {
-          if (!this._inLightBounds(xx, yy, zz)) continue;
-          const li = this._lidx(xx, yy, zz);
-          this.lightSky[li] = 0;
-          this.lightBlock[li] = 0;
-        }
+    const box = { minCX: ecx - 1, maxCX: ecx + 1, minCZ: ecz - 1, maxCZ: ecz + 1 };
+    const chunks = [];
+    for (let cx = box.minCX; cx <= box.maxCX; cx++) {
+      for (let cz = box.minCZ; cz <= box.maxCZ; cz++) {
+        const c = this.chunks.get(this.key(cx, cz));
+        if (c) chunks.push(c);
       }
     }
+    if (chunks.length === 0) return;
     const skyQ = [], blockQ = [];
-    // 2. Re-seed skylight columns inside the box.
-    for (let zz = minZ; zz <= maxZ; zz++) {
-      for (let xx = minX; xx <= maxX; xx++) {
-        if (!this._inLightBounds(xx, 0, zz)) continue;
-        let level = SKY_MAX;
-        for (let y = WORLD_HEIGHT - 1; y >= 0; y--) {
-          const li = this._lidx(xx, y, zz);
-          const id = this.blockIndex[li];
-          const att = columnAttenuation(id);
-          if (att < 0) break;
-          level -= att;
-          if (level <= 0) break;
-          if (this.lightSky[li] < level) { this.lightSky[li] = level; skyQ.push(xx, y, zz); }
-        }
-      }
-    }
-    // 3. Re-seed emissive blocks inside the box.
-    for (let yy = 0; yy < WORLD_HEIGHT; yy++) {
-      for (let zz = minZ; zz <= maxZ; zz++) {
-        for (let xx = minX; xx <= maxX; xx++) {
-          if (!this._inLightBounds(xx, yy, zz)) continue;
-          const li = this._lidx(xx, yy, zz);
-          const em = getLightEmission(this.blockIndex[li]);
-          if (em > 0 && this.lightBlock[li] < em) {
-            this.lightBlock[li] = em;
-            blockQ.push(xx, yy, zz);
-          }
-        }
-      }
-    }
-    // 4. Edge bleed: seed the box border from light just outside it.
-    this._seedLightEdges(region, skyQ, blockQ);
-    // 5. Spread (writes confined to the box).
-    this._spreadLight(skyQ, this.lightSky, region);
-    this._spreadLight(blockQ, this.lightBlock, region);
+    // 1+2. Clear the box and re-seed from its own data.
+    for (const c of chunks) this._seedChunkLight(c, skyQ, blockQ);
+    // 3. Edge bleed: seed the box border from light just outside it.
+    this._seedLightFromOutside(box, skyQ, blockQ);
+    // 4. Spread (writes confined to the box).
+    this._spreadLight(skyQ, 'lightSky', box);
+    this._spreadLight(blockQ, 'lightBlock', box);
   }
 
   // Seed light from outside the refresh box into its border blocks.
-  _seedLightEdges(region, skyQ, blockQ) {
-    const { minX, maxX, minZ, maxZ } = region;
+  // `box` is in CHUNK coordinates {minCX, maxCX, minCZ, maxCZ}.
+  _seedLightFromOutside(box, skyQ, blockQ) {
+    const minX = box.minCX * CHUNK_SIZE, maxX = (box.maxCX + 1) * CHUNK_SIZE - 1;
+    const minZ = box.minCZ * CHUNK_SIZE, maxZ = (box.maxCZ + 1) * CHUNK_SIZE - 1;
     const seedFrom = (bx, by, bz) => {
-      if (!this._inLightBounds(bx, by, bz)) return;
-      const bli = this._lidx(bx, by, bz);
+      if (by < 0 || by >= WORLD_HEIGHT) return;
+      const bc = this._chunkAt(bx, bz);
+      if (!bc) return;
+      const bli = bc.index(bx - bc.cx * CHUNK_SIZE, by, bz - bc.cz * CHUNK_SIZE);
       for (let d = 0; d < 6; d++) {
         const nx = bx + NEIGHBOR_OFFSETS[d][0];
         const ny = by + NEIGHBOR_OFFSETS[d][1];
         const nz = bz + NEIGHBOR_OFFSETS[d][2];
+        if (ny < 0 || ny >= WORLD_HEIGHT) continue;
+        const ncx = Math.floor(nx / CHUNK_SIZE), ncz = Math.floor(nz / CHUNK_SIZE);
         // Only consider neighbours outside the box (inside is handled by spread).
-        const outside = nx < minX || nx > maxX || nz < minZ || nz > maxZ;
-        if (!outside || !this._inLightBounds(nx, ny, nz)) continue;
-        const nli = this._lidx(nx, ny, nz);
-        const outSky = this.lightSky[nli];
-        if (outSky > 1 && outSky - 1 > this.lightSky[bli]) {
-          this.lightSky[bli] = outSky - 1;
+        if (ncx >= box.minCX && ncx <= box.maxCX && ncz >= box.minCZ && ncz <= box.maxCZ) continue;
+        const nc = this.chunks.get(this.key(ncx, ncz));
+        if (!nc) continue;
+        const nli = nc.index(nx - ncx * CHUNK_SIZE, ny, nz - ncz * CHUNK_SIZE);
+        const outSky = nc.lightSky[nli];
+        if (outSky > 1 && outSky - 1 > bc.lightSky[bli]) {
+          bc.lightSky[bli] = outSky - 1;
           skyQ.push(bx, by, bz);
         }
-        const outBlk = this.lightBlock[nli];
-        if (outBlk > 1 && outBlk - 1 > this.lightBlock[bli]) {
-          this.lightBlock[bli] = outBlk - 1;
+        const outBlk = nc.lightBlock[nli];
+        if (outBlk > 1 && outBlk - 1 > bc.lightBlock[bli]) {
+          bc.lightBlock[bli] = outBlk - 1;
           blockQ.push(bx, by, bz);
         }
       }
@@ -566,6 +581,17 @@ export class World {
       for (let t = minX; t <= maxX; t++) { seedFrom(t, yy, minZ); seedFrom(t, yy, maxZ); }
       for (let t = minZ; t <= maxZ; t++) { seedFrom(minX, yy, t); seedFrom(maxX, yy, t); }
     }
+  }
+
+  // Light one freshly generated chunk: seed it from its own data, bleed
+  // light in from existing neighbours, then spread (writes may cross
+  // borders, so this also corrects the neighbours' edge cells).
+  _lightChunk(chunk) {
+    const skyQ = [], blockQ = [];
+    this._seedChunkLight(chunk, skyQ, blockQ);
+    this._seedLightFromNeighbours(chunk, skyQ, blockQ);
+    this._spreadLight(skyQ, 'lightSky', null);
+    this._spreadLight(blockQ, 'lightBlock', null);
   }
 
   generateChunk(chunk) {
@@ -612,16 +638,23 @@ export class World {
   }
 
   // Stamp one tree if the spot is valid (grass surface, room overhead).
-  stampTree(x, z, height) {
+  // opts.fillOnly: skip trunk placement (the trunk lives in another chunk
+  // and was stamped there) but still validate the trunk spot — this prevents
+  // floating leaves if the trunk was never stamped (e.g. it grew on sand).
+  // opts.onlyChunk: restrict canopy writes to this chunk only.
+  stampTree(x, z, height, opts = {}) {
+    const { fillOnly = false, onlyChunk = null } = opts;
     const h = terrainHeight(x, z, this.seed);
     if (h < WATER_LEVEL) return; // no trees on beaches / underwater
     if (this.getBlock(x, h, z) !== GRASS) return;
     const top = h + height; // y of the highest trunk block
     if (top + 1 >= WORLD_HEIGHT) return;
 
-    // Trunk
-    for (let y = h + 1; y <= top; y++) {
-      this.setBlock(x, y, z, WOOD);
+    if (!fillOnly) {
+      // Trunk
+      for (let y = h + 1; y <= top; y++) {
+        this.setBlock(x, y, z, WOOD);
+      }
     }
     // Canopy: two 5x5 layers (corners trimmed) + two 3x3 layers
     for (let dy = -2; dy <= 1; dy++) {
@@ -632,6 +665,10 @@ export class World {
           if (dy >= 0 && Math.abs(dx) === r && Math.abs(dz) === r) continue; // trim top corners
           if (dx === 0 && dz === 0 && dy <= 0) continue; // keep the trunk
           const bx = x + dx, bz = z + dz;
+          if (onlyChunk) {
+            const cx = Math.floor(bx / CHUNK_SIZE), cz = Math.floor(bz / CHUNK_SIZE);
+            if (cx !== onlyChunk.cx || cz !== onlyChunk.cz) continue;
+          }
           if (this.getBlock(bx, y, bz) === AIR) {
             this.setBlock(bx, y, bz, LEAVES);
           }
@@ -640,27 +677,97 @@ export class World {
     }
   }
 
-  // Generate a square of chunks around the origin.
+  // Generate a square of chunks around the origin (initial world load).
+  // Each chunk goes through the full ensureChunk pipeline (terrain + trees
+  // + mods), so no separate decoration pass is needed.
   generateArea(radiusChunks) {
     for (let cx = -radiusChunks; cx <= radiusChunks; cx++) {
       for (let cz = -radiusChunks; cz <= radiusChunks; cz++) {
-        this.getChunk(cx, cz);
+        this.ensureChunk(cx, cz);
       }
     }
   }
 
-  // Second pass: stamp trees. Runs after generateArea so all chunks exist.
-  // Trees whose canopy would spill outside the generated area are skipped.
-  decorateArea(radiusChunks) {
-    const R = radiusChunks * CHUNK_SIZE;
-    const cells = radiusChunks * (CHUNK_SIZE / 4); // 4x4-block cells per axis
-    for (let cx4 = -cells; cx4 < cells; cx4++) {
-      for (let cz4 = -cells; cz4 < cells; cz4++) {
+  // Stamp trees for one chunk (called by ensureChunk right after terrain):
+  //  1. every 4x4 cell whose trunk falls inside this chunk gets a full
+  //     stamp (trunk + canopy; canopy may write into existing neighbours),
+  //  2. trees whose trunk is in an already-generated neighbouring chunk and
+  //     whose canopy overlaps this chunk get a canopy-only fill, so borders
+  //     never lose leaves no matter which chunk was generated first.
+  decorateChunk(chunk) {
+    const minX = chunk.cx * CHUNK_SIZE, minZ = chunk.cz * CHUNK_SIZE;
+    const maxX = minX + CHUNK_SIZE - 1, maxZ = minZ + CHUNK_SIZE - 1;
+    // Cells whose trunk could land inside this chunk (generous range; the
+    // explicit inside-check below makes it exact).
+    for (let cx4 = Math.floor((minX - 4) / 4); cx4 <= Math.floor((maxX + 4) / 4); cx4++) {
+      for (let cz4 = Math.floor((minZ - 4) / 4); cz4 <= Math.floor((maxZ + 4) / 4); cz4++) {
         const tree = treeInCell(cx4, cz4, this.seed);
         if (!tree) continue;
         const { x, z, height } = tree;
-        if (x - 2 < -R || x + 2 >= R || z - 2 < -R || z + 2 >= R) continue;
-        this.stampTree(x, z, height);
+        const inside = x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+        if (inside) {
+          this.stampTree(x, z, height);
+          continue;
+        }
+        // Canopy reach is ±2 from the trunk: does it overlap this chunk?
+        if (x + 2 < minX || x - 2 > maxX || z + 2 < minZ || z - 2 > maxZ) continue;
+        // Only fill if the trunk's chunk exists (it stamped the trunk already).
+        if (!this._chunkAt(x, z)) continue;
+        this.stampTree(x, z, height, { fillOnly: true, onlyChunk: chunk });
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Chunk streaming
+  // ---------------------------------------------------------------------------
+  // Called every frame with the player position. Keeps chunks within
+  // streamRadius generated (nearest first, time-budgeted so a frame never
+  // hitches) and unloads chunks beyond disposeRadius.
+  updateStreaming(px, pz, budgetMs = 5) {
+    if (this.streamRadius <= 0) return;
+    const pcx = Math.floor(px / CHUNK_SIZE), pcz = Math.floor(pz / CHUNK_SIZE);
+    const R = this.streamRadius;
+
+    // Collect the missing chunks inside the radius, nearest first.
+    const missing = [];
+    for (let cx = pcx - R; cx <= pcx + R; cx++) {
+      for (let cz = pcz - R; cz <= pcz + R; cz++) {
+        if (!this.chunks.has(this.key(cx, cz))) {
+          missing.push([cx, cz, (cx - pcx) * (cx - pcx) + (cz - pcz) * (cz - pcz)]);
+        }
+      }
+    }
+    missing.sort((a, b) => a[2] - b[2]);
+
+    if (missing.length > 0) {
+      const t0 = performance.now();
+      const wasOn = this._lightOn;
+      this._lightOn = false; // generation replays mods + stamps trees; no light refreshes mid-flight
+      let generated = 0;
+      for (const [cx, cz] of missing) {
+        if (performance.now() - t0 >= budgetMs) break;
+        this.ensureChunk(cx, cz);
+        generated++;
+      }
+      this._lightOn = wasOn;
+      // Light the new chunks now that terrain, trees and edits are in place.
+      if (wasOn) {
+        for (let i = 0; i < generated; i++) {
+          const c = this.chunks.get(this.key(missing[i][0], missing[i][1]));
+          if (c) this._lightChunk(c);
+        }
+      }
+    }
+
+    // Unload chunks that drifted beyond the dispose radius.
+    const D = this.disposeRadius;
+    if (D > 0) {
+      for (const [k, c] of this.chunks) {
+        if (Math.abs(c.cx - pcx) > D || Math.abs(c.cz - pcz) > D) {
+          this.chunks.delete(k);
+          if (this._onChunkDisposed) this._onChunkDisposed(c);
+        }
       }
     }
   }

@@ -71,9 +71,12 @@ const activeWorld = getActiveWorld(worldsIndex);
 const gameMode = activeWorld && activeWorld.mode === 'survival' ? 'survival' : 'creative';
 const world = new World(activeWorld ? activeWorld.seed : SHARED_WORLD_SEED);
 const RENDER_RADIUS = 4; // chunks in each direction
-world.generateArea(RENDER_RADIUS);
-world.decorateArea(RENDER_RADIUS); // trees (after all chunks exist)
+world.generateArea(RENDER_RADIUS); // terrain + trees for the initial area
 world.enableLighting(); // compute skylight + torch light before any meshing
+// Chunk streaming: keep a one-chunk buffer ring beyond the render radius and
+// unload anything that drifts further than RENDER_RADIUS + 3 chunks away.
+world.streamRadius = RENDER_RADIUS + 1;
+world.disposeRadius = RENDER_RADIUS + 3;
 
 const blockTexture = createBlockTexture();
 const chunkMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, map: blockTexture });
@@ -267,18 +270,15 @@ showBlockName();
 // Restore a previous save (if any): block edits + player state.
 // Chunks marked dirty by the edits are rebuilt automatically in the main loop.
 // ---------------------------------------------------------------------------
-const WORLD_MIN = -RENDER_RADIUS * CHUNK_SIZE + 1;
-const WORLD_MAX = (RENDER_RADIUS + 1) * CHUNK_SIZE - 2;
-
 const save = loadSave(activeWorld ? activeWorld.id : 1);
 let restoredFromSave = false;
 if (save && save.seed === world.seed) {
   world.applyMods(save.mods || []);
   if (save.player) {
     const { x, y, z, yaw, pitch } = save.player;
+    // The world is infinite now (chunk streaming) — no position clamping.
     if ([x, y, z, yaw, pitch].every(Number.isFinite) &&
-        y >= 0 && y < WORLD_HEIGHT &&
-        x >= WORLD_MIN && x <= WORLD_MAX && z >= WORLD_MIN && z <= WORLD_MAX) {
+        y >= 0 && y < WORLD_HEIGHT) {
       player.position.set(x, y, z);
       player.velocity.set(0, 0, 0);
       player.resetFall(); // don't carry a stale fall apex into the restored spot
@@ -325,6 +325,16 @@ player.onLanded = (fallDistance, landedInWater) => {
 const physics = new Physics(world);
 world._onBlockChanged = (x, y, z, oldId, newId) => physics.onBlockChanged(x, y, z, oldId, newId);
 physics.enable();
+
+// Streaming hooks: register terrain water for chunks generated on the fly,
+// and clean up meshes + water state when chunks are unloaded.
+world._onChunkReady = (chunk) => physics.registerChunkWater(chunk);
+world._onChunkDisposed = (chunk) => {
+  swapMesh(chunk, 'mesh', null, null);
+  swapMesh(chunk, 'plantMesh', null, null);
+  swapMesh(chunk, 'waterMesh', null, null);
+  physics.forgetChunk(chunk.cx, chunk.cz);
+};
 
 // ---------------------------------------------------------------------------
 // Multiplayer
@@ -1225,6 +1235,8 @@ function animate() {
     health.update(dt, eyesInWater);
     renderBubbles();
     mobManager.update(dt, player.position, lastDaylight);
+    // Stream chunks in/out around the player (time-budgeted, no hitches).
+    world.updateStreaming(player.position.x, player.position.z, 5);
   } else if (state === 'menu') {
     diorama.update(dt); // slow orbit of the random preview world
   }
@@ -1236,9 +1248,11 @@ function animate() {
   waterTime.value += dt; // drives the water surface waves
   physics.tick(dt, player.position); // falling sand + flowing water
 
-  // Rebuild any chunks flagged dirty (block changes will use this later).
+  // Rebuild chunks flagged dirty (block changes, streaming, tree fills).
+  // Budgeted so a burst of dirty chunks can't stall a frame.
+  let meshBudget = 2;
   for (const chunk of world.chunks.values()) {
-    if (chunk.dirty) buildMesh(chunk);
+    if (chunk.dirty && meshBudget-- > 0) buildMesh(chunk);
   }
 
   // Title screen renders the diorama; everything else renders the game world.

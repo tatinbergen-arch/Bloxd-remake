@@ -51,8 +51,7 @@ export function createMenuDiorama(materials) {
     if (built) return;
     built = true;
     world = new World(seed);
-    world.generateArea(PREVIEW_RADIUS);
-    world.decorateArea(PREVIEW_RADIUS);
+    world.generateArea(PREVIEW_RADIUS); // terrain + trees (full ensureChunk pipeline)
     world.enableLighting(); // baked light — otherwise the preview is pitch black
 
     for (const chunk of world.chunks.values()) {

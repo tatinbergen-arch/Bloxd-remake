@@ -122,27 +122,41 @@ export class Physics {
   // ---------------------------------------------------------------------------
   // Water
   // ---------------------------------------------------------------------------
-  // Fast block read: prefer the global blockIndex built by the lighting system.
+  // Fast block read (world.getBlock is a chunk-map lookup — cheap enough).
   _read(x, y, z) {
-    const w = this.world;
-    if (w.blockIndex && w._inLightBounds(x, y, z)) {
-      return w.blockIndex[w._lidx(x, y, z)];
-    }
-    return w.getBlock(x, y, z);
+    return this.world.getBlock(x, y, z);
   }
 
-  _registerTerrainWater() {
-    for (const c of this.world.chunks.values()) {
-      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
-        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-          for (let y = 0; y < WORLD_HEIGHT; y++) {
-            if (c.data[c.index(lx, y, lz)] === WATER) {
-              this.waterLevels.set(
-                key(c.cx * CHUNK_SIZE + lx, y, c.cz * CHUNK_SIZE + lz), SOURCE_LEVEL);
-            }
+  // Register every terrain water cell of one chunk as a source. Called for
+  // chunks generated up front (enable) and by the streaming system for
+  // chunks generated on the fly (world._onChunkReady).
+  registerChunkWater(chunk) {
+    for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        for (let y = 0; y < WORLD_HEIGHT; y++) {
+          if (chunk.data[chunk.index(lx, y, lz)] === WATER) {
+            this.waterLevels.set(
+              key(chunk.cx * CHUNK_SIZE + lx, y, chunk.cz * CHUNK_SIZE + lz), SOURCE_LEVEL);
           }
         }
       }
+    }
+  }
+
+  _registerTerrainWater() {
+    for (const c of this.world.chunks.values()) this.registerChunkWater(c);
+  }
+
+  // Drop water state for a chunk that was unloaded (keeps waterLevels from
+  // leaking as the player walks). Deleting from a Map while iterating its
+  // keys is safe in JS.
+  forgetChunk(cx, cz) {
+    if (this.waterLevels.size === 0) return;
+    const minX = cx * CHUNK_SIZE, minZ = cz * CHUNK_SIZE;
+    const maxX = minX + CHUNK_SIZE - 1, maxZ = minZ + CHUNK_SIZE - 1;
+    for (const k of this.waterLevels.keys()) {
+      const [x, , z] = k.split(',').map(Number);
+      if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) this.waterLevels.delete(k);
     }
   }
 
