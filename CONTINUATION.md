@@ -1,16 +1,18 @@
 # Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-29 (Pieces B + D complete + verified + committed).
+Last updated: 2026-12-29 (Pieces B, D and E complete + verified + committed;
+hosting prep done — repo pushed to GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: Pieces A, C, B and D are DONE and VERIFIED.
+> ## ✅ CURRENT STATE: Pieces A, C, B, D and E are DONE and VERIFIED.
 > The game loads cleanly, streams chunks as the player walks, unloads far
-> chunks, has a world-list UI (multi-world management) and a render-distance
-> video setting. All regressions pass (60 fps, zero console errors). Last
-> commit: see section 3 (Git). **Next task: a backlog feature** (section 7) —
-> the agreed A → C → B → D sequence is complete.
+> chunks, has a world-list UI (multi-world management), a render-distance
+> video setting, and a slot-grid inventory (pick-up/swap slots, Sort, count
+> badges). The repo is pushed to GitHub and deployed on Render (user-confirmed
+> live on another device). All regressions pass (60 fps, zero console errors).
+> Last commit: see section 3 (Git). **Next task: a backlog feature** (section 7).
 
 ---
 
@@ -202,6 +204,29 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
       (`generateArea` + initial meshing of (2r+1)² chunks). Distance 8 =
       289 chunks ≈ noticeably slower load. Default 4 is fast. This is the
       user's trade-off; the tip tells them to lower it if it feels slow.
+16. **Piece E — slot-grid inventory (commit `3dca469`, fully verified):**
+    - `inventory.js` order model: `order` array maps blockId → grid slot
+      position. `add()` appends newly collected types at the end; `remove()`
+      down to 0 keeps the slot as an empty cell (position memory — mining
+      that type again puts it back). `setOrder(entries)` validates a saved
+      order (drops invalid/duplicate/air/water ids) + `normalizeOrder()`
+      appends missing collected types name-sorted (migration for pre-slot-grid
+      saves). Plus `swapSlots`, `sortByName`, `orderedEntries`,
+      `serializeOrder`.
+    - `save.js`: new `invOrder` field (SAVE_VERSION stays 2; old saves without
+      it migrate to a name-sorted order on load — verified by stripping the
+      field and reloading).
+    - Hotbar count badges per slot: survival ×N (`.zero` red class at 0),
+      creative ∞ — refreshed by `refreshHotbarCounts()` after mine-collect,
+      survival place, craft, and at restore.
+    - Inventory overlay rebuilt as a 9-column slot grid (`.inv-slot` cells:
+      swatch + ×count + title tooltip; `.empty` / `.picked` / `.blank` states;
+      padded to a multiple of 9). Click a slot → pick up (`pickedId` module
+      var), click another → `swapSlots` + save, click the held slot again or
+      Esc → cancel. Sort button (`#btn-inv-sort`) name-sorts + saves. Dynamic
+      hint line (`#inv-hint`). `openInventory()` resets `pickedId`.
+    - TDZ fix: initial `renderHotbar()`/`showBlockName()` run AFTER the
+      inventory restore (the `inventory` const is declared later in main.js).
 
 ### Key constants
 - Block ids: AIR=0, GRASS=1, DIRT=2, STONE=3, SAND=4, WOOD=5, LEAVES=6,
@@ -210,8 +235,13 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
 - Shared seed 1337 (`SHARED_WORLD_SEED`), WORLD_HEIGHT 48, WATER_LEVEL 22,
   terrain heights 16..36. Render distance = `settings.renderDistance`
   (default 4, range 2..8, Piece D) — `RENDER_RADIUS` in main.js reads it.
-- SAVE_VERSION = 2 (do NOT bump — user's save is clean).
+- SAVE_VERSION = 2 (do NOT bump — user's save is clean). Save has an optional
+  `invOrder` field (Piece E); saves without it migrate to a name-sorted order.
 - Hotbar: 16 placeable slots.
+- Current world state (Dec 29): only world id 2 "Test World" (seed 645995315,
+  survival) remains — Shared World (id 1) and Temp World (id 3) were deleted
+  during Piece B testing. Test inventory in it: Grass 101, Stone 23, Wood 6,
+  Torch 4, Planks 4 (left over from Piece E verification).
 - localStorage keys: `bloxd-remake-worlds-v1`, `bloxd-remake-world-save-<id>`,
   `bloxd-remake-save-v1` (legacy backup), `bloxd-remake-settings-v1`,
   `bloxd-remake-name-v1`, `bloxd-remake-pending-multiplayer`.
@@ -228,21 +258,26 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
   it places at `target + face`. `g.displayName` is a FUNCTION (id => name).
 
 ### Git
-- Repo at `C:\Users\Gebruiker\bloxd-remake`. Commits:
+- Repo at `C:\Users\Gebruiker\bloxd-remake`, remote `origin` =
+  `https://github.com/tatinbergen-arch/Bloxd-remake.git` (branch `main`,
+  pushed; every push auto-redeploys on Render). Commits:
   - `602e1cc` — restore point before world-customization work.
   - `31d1743` — Piece A (world registry + Create World + modes + seed system).
   - `e16bf83` — Piece C (chunk streaming + per-chunk lighting + save-loss fix).
   - `e22e835` — Piece B (world-list UI + save-loss-on-delete fix).
-  - `65b419a` — Piece D (render-distance video setting). Nothing pushed.
+  - `65b419a` — Piece D (render-distance video setting).
+  - `9cef727` — docs (CONTINUATION.md for B + D).
+  - `3872e52` — hosting prep (render.yaml blueprint + README Render steps).
+  - `3dca469` — Piece E (slot-grid inventory).
 
 ---
 
 ## 4. THE NEXT TASK: pick a backlog feature (section 7)
 
-The agreed sequence **A → C → B → D is COMPLETE**. All four pieces are
-built, browser-verified and committed. There is no scripted "next piece" —
-ask the user which backlog feature to build next (section 7), or whether to
-do hosting prep.
+The agreed sequence **A → C → B → D is COMPLETE**, plus **Piece E** (slot-grid
+inventory) and **hosting prep** (repo on GitHub, Render service live). There
+is no scripted "next piece" — ask the user which backlog feature to build next
+(section 7).
 
 ### 4.1 Open question for the user (carried over)
 - Custom-seed worlds are singleplayer-only for now (multiplayer always uses
@@ -301,8 +336,12 @@ The assistant verifies programmatically in the **in-app browser** via
   NOT use streaming (streamRadius stays 0). It MUST call `enableLighting()`.
 - `sky.js` `createSky(scene, lights)` — lights optional (guarded).
 - Guns: dormant but intact. Do NOT remove or rewire without asking.
-- Hosting: Render selected (free, native WebSocket, reads `render.yaml`).
-  Hosting prep is PAUSED — game isn't finished.
+- Hosting: Render service deployed from GitHub (auto-deploy on push to main).
+  Free tier: spins down after ~15 min idle (next visit waits ~30–60 s);
+  `world-data.json` is ephemeral there (player saves live in the browser).
+  Exact public URL not yet recorded — ask the user (a fetch of
+  bloxd-remake.onrender.com got 503, likely cold start; the user confirmed
+  the site works on another device).
 - Git: commit after each verified piece so there's always a restore point.
 - Lake location (seed 1337): water around x −64..−60, z −96..−108, y 21..22
   (NOT z −64..−33 as older notes said).
@@ -315,9 +354,9 @@ The assistant verifies programmatically in the **in-app browser** via
 - Chests & storage
 - Tool tiers / mining progression
 - More recipes (stone bricks, etc.)
-- Slot-grid inventory UI (classic 36-slot look)
-- Video settings (render distance) — folds into Piece D
-- Hosting prep (when the game is closer to finished)
+- ~~Slot-grid inventory UI~~ — DONE (Piece E)
+- ~~Video settings (render distance)~~ — DONE (Piece D)
+- ~~Hosting prep~~ — DONE (repo on GitHub + Render live; auto-deploy on push)
 
 ---
 
@@ -345,7 +384,7 @@ src/effects.js      break cracks + particles
 src/settings.js     persisted settings (sensitivity, FOV, volume)
 src/worlds.js       world registry (multi-world, seeds, modes, migration)
 src/save.js         save serialization (per-world keys)
-src/inventory.js    Inventory + RECIPES + isCollectible
+src/inventory.js    Inventory (counts + slot-order model) + RECIPES + isCollectible
 src/health.js       Health (hp, breath, regen, fall/drown damage, invulnerable flag)
 src/mobs.js         MobManager — passive Blop mobs
 src/physics.js      falling sand + flowing water (+ registerChunkWater/forgetChunk)
