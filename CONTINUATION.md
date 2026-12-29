@@ -293,6 +293,29 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
     - Test hooks: `g.selectedTool`, `g.activeTool`, `g.selectTool`,
       `g.addItem`, `g.removeItem`, `g.craftGrid`, `g.placeCraft`, `g.clearCraft`,
       `g.doCraft`, `g.miningSpeed(id)`.
+19. **Piece H — Blop makeover (commit `de52bb2`, verified):**
+    - **Face mapping fix**: the head was ONE material on all 6 box faces, so
+      the face tile (eyes+mouth) rendered on the back/top/sides too. Head is
+      now a 6-material box — plain fur on 5 faces, face tile ONLY on the front
+      (-Z, material index 5).
+    - **Fur textures**: `makeNoiseTexture` replaced by layered helpers —
+      `hslStr`, `newTile` (16×16 canvas), `tileTexture` (NearestFilter),
+      `paintFur` (grain + organic darker spots + bright speckles, mirroring
+      the block-atlas recipe), `paintFaceOpen` / `paintFaceClosed`.
+    - **Countershading**: body material array `[side, side, dark back, light
+      belly, side, side]`; `furMat(col, spots)` per part; 6 color variants.
+    - **New rig parts**: ears (`earL/earR`, dark, tilted ±0.18) + occasional
+      ear twitch; tail on `tailPivot` Group (wags, livelier while walking);
+      cuter face (4×4 sclera, 2×2 pupil + glint, small smile).
+    - **Animation**: `update(dt, world, playerPos)` — body bounce per step
+      (|sin(walkPhase)| × 0.03), head bob (2× per step) + idle tilt, blinking
+      (closed-lid face swap ~0.12 s every 1.5–5.5 s via `matFace.map`), and
+      **look-at**: idle within 8 blocks → head turns toward the player
+      (clamped ±0.9 rad, smoothed). `MobManager.update` passes `playerPos`.
+    - Verified in browser: face only at index 5; sclera/pupil/glint pixels
+      present on face tile, absent on plain head faces; blink/ear/tail/look-at
+      all measured firing; hit-flash renders; 3 hits kill + remove; 60 fps;
+      zero console errors.
 
 ### Key constants
 - Block ids: AIR=0, GRASS=1, DIRT=2, STONE=3, SAND=4, WOOD=5, LEAVES=6,
@@ -352,6 +375,10 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
     recipes, place-by-hand, Items & Tools section).
   - `e1a4285` — Piece G3 (mining integration: tool speed multipliers +
     ore tier gating).
+  - `fc572e7` — Piece G4 (polish: help panel Q key + tool tips, creative
+    belt ∞ badges, docs).
+  - `de52bb2` — Piece H (Blop makeover: face mapping fix, fur textures,
+    ears/tail, blink/look-at animation).
 
 ---
 
@@ -359,9 +386,23 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
 
 The agreed sequence **A → C → B → D is COMPLETE**, plus **Piece E** (slot-grid
 inventory), **Piece F** (Minecraft-style survival inventory), **Piece G** (tool
-tiers + crafting) and **hosting prep** (repo on GitHub, Render service live).
-There is no scripted "next piece" — ask the user which backlog feature to build
-next (section 7).
+tiers + crafting), **Piece H** (Blop makeover) and **hosting prep** (repo on
+GitHub, Render service live).
+
+**CURRENT TASK (requested by the user, Dec 29): Piece I — two movement/mining
+quality-of-life features:**
+1. **Auto step-up** — walking into a 1-block-high step should smoothly climb it
+   (Minecraft-style), instead of being blocked. Implement in `src/player.js`
+   collision/movement: when horizontal movement is blocked by a solid block at
+   foot level but the space above is clear (and the player is grounded), raise
+   the player by 1 block instead of stopping. Keep it subtle (no teleport feel —
+   a quick vertical nudge works; full smooth step animation is optional polish).
+2. **Streak mining** — holding LMB should keep mining: when a block breaks,
+   if the mouse is STILL held and the crosshair now targets another block,
+   continue breaking it automatically (reset progress, keep the crack
+   animation/sounds going). Currently `startBreaking` fires once per mousedown
+   (`src/main.js` ~line 856 handler); `updateBreaking` must re-acquire the
+   target when `breakTarget` becomes AIR and the button is still down.
 
 ### 4.1 Open question for the user (carried over)
 - Custom-seed worlds are singleplayer-only for now (multiplayer always uses
@@ -436,6 +477,8 @@ The assistant verifies programmatically in the **in-app browser** via
 - Hostile night mobs (assistant's earlier recommendation)
 - Chests & storage
 - ~~Tool tiers / mining progression~~ — DONE (Piece G)
+- ~~Mob makeover~~ — DONE (Piece H: face fix, fur, ears/tail, blink/look-at)
+- **Auto step-up + streak mining — REQUESTED by user (Piece I, in progress)**
 - More recipes (stone bricks, etc.)
 - ~~Slot-grid inventory UI~~ — DONE (Piece E)
 - ~~Video settings (render distance)~~ — DONE (Piece D)
@@ -472,7 +515,8 @@ src/items.js        item registry (materials + 9 tools, tiers, SVG icons,
                     block→tool-category + min-tier maps) — Piece G
 src/recipes.js      14 shaped crafting recipes + offset-tolerant matchRecipe — Piece G
 src/health.js       Health (hp, breath, regen, fall/drown damage, invulnerable flag)
-src/mobs.js         MobManager — passive Blop mobs
+src/mobs.js         MobManager — passive Blop mobs (rigged: face-on-front,
+                    fur textures, ears/tail, blink/look-at) — Piece H
 src/physics.js      falling sand + flowing water (+ registerChunkWater/forgetChunk)
 src/raycast.js      DDA voxel raycast
 src/menudiorama.js  title-screen random-world orbiting diorama
