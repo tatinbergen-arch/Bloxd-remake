@@ -1,0 +1,18 @@
+# Render blueprint — one-click deploy from GitHub.
+#
+# When you create a "Blueprint" on Render from this repo, Render reads this
+# file and sets everything up: a Node web service that runs server.js (which
+# serves the game AND the multiplayer WebSocket on the same port).
+#
+# Render injects the PORT environment variable automatically; server.js
+# already reads it (falls back to 8080 for local play).
+
+services:
+  - type: web
+    name: bloxd-remake
+    runtime: node
+    plan: free            # free tier: spins down after ~15 min idle, first visit after that waits ~30-60 s
+    buildCommand: npm install   # installs the single dependency (ws); package-lock.json pins it
+    startCommand: node server.js
+    healthCheckPath: /    # index.html answers 200 — keeps deploys healthy
+    autoDeploy: true      # every `git push` to the default branch redeploys automatically

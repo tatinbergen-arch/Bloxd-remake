@@ -41,6 +41,24 @@ Set a different port with `PORT=3000 node server.js`.
 
 ## Deploying as a website
 
+### Render (recommended — config is already in the repo)
+
+`render.yaml` in this repo is a Render blueprint: a Node web service running
+`server.js` (game + multiplayer WebSocket on one port). Steps:
+
+1. Push this repo to GitHub (any name; private or public both work).
+2. On [render.com](https://render.com): **New → Blueprint** → connect the
+   repo. Render reads `render.yaml` and deploys automatically.
+3. You get a public URL like `https://bloxd-remake.onrender.com`.
+4. Every `git push` to the default branch redeploys automatically.
+
+Free-tier notes: the service spins down after ~15 minutes without visitors
+(the next visit waits ~30–60 s to wake it), and `world-data.json` (server-side
+multiplayer edit history) does not survive restarts — player saves live in
+each player's browser, so nothing important is lost.
+
+### Anything else
+
 The app is a single Node process — anything that runs Node works:
 
 1. Upload the project folder (everything except `node_modules`).
