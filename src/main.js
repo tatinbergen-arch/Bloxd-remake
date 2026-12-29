@@ -20,7 +20,7 @@ import { AudioEngine } from './audio.js';
 import { Physics } from './physics.js';
 import { Inventory, isCollectible } from './inventory.js';
 import { matchRecipe } from './recipes.js';
-import { getItem, isToolKey, TOOL_KEYS, TIERS, ITEMS, itemIconSVG } from './items.js';
+import { getItem, isToolKey, TOOL_KEYS, TIERS, ITEMS, itemIconSVG, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
 import { MobManager } from './mobs.js';
 
@@ -204,6 +204,8 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   placeCraft: (i, desc) => { craftGrid[i] = { ...desc }; renderInventory(); },
   clearCraft: () => { craftGrid.fill(null); renderInventory(); },
   doCraft,
+  // Mining test hook (Piece G3): speed multiplier a block would get right now.
+  miningSpeed: (id) => miningSpeed(id),
   get crack() { return crack; },
   get restoredFromSave() { return restoredFromSave; },
   get network() { return network; },
@@ -740,7 +742,42 @@ function startBreaking() {
   if (!target) return;
   const id = world.getBlock(target.x, target.y, target.z);
   if (getBlock(id).unbreakable) return;
+  // Tier gating (survival): some ores only yield to a tool of sufficient
+  // tier — and of the right type. Creative can break anything with anything.
+  const minTier = BLOCK_MIN_TIER[id];
+  if (minTier && gameMode === 'survival') {
+    const tool = activeTool();
+    const enough = tool && BLOCK_TOOL_CATEGORY[id] === tool.type && tool.tier >= minTier;
+    if (!enough) {
+      const need = tierToolName(id, minTier);
+      showToast(`${getBlock(id).name} needs ${articleFor(need)} ${need} or better`);
+      return;
+    }
+  }
   breaking = { x: target.x, y: target.y, z: target.z, progress: 0, stage: -1 };
+}
+
+// The tool a block's minimum tier implies, e.g. "Stone Pickaxe" — used in
+// the gating toast so the player knows exactly what to craft.
+function tierToolName(id, tier) {
+  const cat = BLOCK_TOOL_CATEGORY[id] || 'pickaxe';
+  const name = cat.charAt(0).toUpperCase() + cat.slice(1);
+  return `${TIERS[tier]} ${name}`;
+}
+
+// "a" / "an" for the gating toast ("needs a Stone Pickaxe" / "an Iron Pickaxe").
+function articleFor(word) {
+  return /^[AEIOU]/i.test(word) ? 'an' : 'a';
+}
+
+// Speed multiplier for mining `id` with the currently selected tool:
+// correct tool type → 2× / 4× / 8× by tier; bare hands or a wrong-type
+// tool → 1× (base hardness).
+function miningSpeed(id) {
+  const tool = activeTool();
+  if (!tool) return 1;
+  if (BLOCK_TOOL_CATEGORY[id] !== tool.type) return 1;
+  return TIER_SPEED[tool.tier];
 }
 
 function cancelBreaking() {
@@ -763,7 +800,7 @@ function updateBreaking(dt) {
     return;
   }
   const id = world.getBlock(breaking.x, breaking.y, breaking.z);
-  breaking.progress += dt / getHardness(id);
+  breaking.progress += (dt * miningSpeed(id)) / getHardness(id);
   if (breaking.progress >= 1) {
     world.setBlock(breaking.x, breaking.y, breaking.z, AIR, true); // record: player edit
     network.sendEdit(breaking.x, breaking.y, breaking.z, AIR);
