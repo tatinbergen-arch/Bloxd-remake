@@ -25,6 +25,10 @@ import { MobManager } from './mobs.js';
 // NOTE: guns are SHELVED — src/guns.js (and the gun sounds in audio.js) stay
 // on disk, dormant and unimported, so they can be rewired later.
 
+// Load persisted settings first — the world setup below reads
+// settings.renderDistance (Piece D), and the settings panel syncs from it.
+loadSettings();
+
 // Game state machine: 'menu' (title screen) → 'playing' ↔ 'paused'.
 // `menuPanel` tracks which panel is open on the title screen:
 // 'main' | 'create' | 'worldlist' | 'settings' | 'help'.
@@ -41,7 +45,10 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY_HORIZON);
-scene.fog = new THREE.Fog(SKY_HORIZON, 40, 90); // matches the sky horizon
+// Fog scales with the render-distance setting (Piece D) so distant chunks
+// fade in nicely at any distance. applyRenderDistance() keeps it in sync.
+const fogReach = settings.renderDistance * CHUNK_SIZE;
+scene.fog = new THREE.Fog(SKY_HORIZON, fogReach * 0.6, fogReach * 1.4); // matches the sky horizon
 
 const camera = new THREE.PerspectiveCamera(
   75,
@@ -70,13 +77,21 @@ const worldsIndex = loadWorldsIndex();
 const activeWorld = getActiveWorld(worldsIndex);
 const gameMode = activeWorld && activeWorld.mode === 'survival' ? 'survival' : 'creative';
 const world = new World(activeWorld ? activeWorld.seed : SHARED_WORLD_SEED);
-const RENDER_RADIUS = 4; // chunks in each direction
+// Render distance comes from the settings panel (Piece D). The slider can
+// change it live; applyRenderDistance() re-tunes the streaming radii + fog.
+const RENDER_RADIUS = settings.renderDistance; // chunks in each direction
 world.generateArea(RENDER_RADIUS); // terrain + trees for the initial area
 world.enableLighting(); // compute skylight + torch light before any meshing
 // Chunk streaming: keep a one-chunk buffer ring beyond the render radius and
-// unload anything that drifts further than RENDER_RADIUS + 3 chunks away.
-world.streamRadius = RENDER_RADIUS + 1;
-world.disposeRadius = RENDER_RADIUS + 3;
+// unload anything that drifts further away. Both radii follow the setting.
+function applyRenderDistance() {
+  world.streamRadius = settings.renderDistance + 1;
+  world.disposeRadius = settings.renderDistance + 3;
+  const reach = settings.renderDistance * CHUNK_SIZE;
+  scene.fog.near = reach * 0.6;
+  scene.fog.far = reach * 1.4;
+}
+applyRenderDistance();
 
 const blockTexture = createBlockTexture();
 const chunkMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, map: blockTexture });
@@ -936,9 +951,11 @@ nameInput.addEventListener('change', () => {
 const sensSlider = document.getElementById('set-sensitivity');
 const fovSlider = document.getElementById('set-fov');
 const volSlider = document.getElementById('set-volume');
+const rdSlider = document.getElementById('set-render-distance');
 const sensValue = document.getElementById('set-sensitivity-value');
 const fovValue = document.getElementById('set-fov-value');
 const volValue = document.getElementById('set-volume-value');
+const rdValue = document.getElementById('set-render-distance-value');
 
 function applyFov() {
   camera.fov = settings.fov;
@@ -949,9 +966,11 @@ function syncSettingsUi() {
   sensSlider.value = String(settings.sensitivity);
   fovSlider.value = String(settings.fov);
   volSlider.value = String(settings.volume);
+  rdSlider.value = String(settings.renderDistance);
   sensValue.textContent = `${Math.round(settings.sensitivity * 100)}%`;
   fovValue.textContent = `${settings.fov}°`;
   volValue.textContent = `${Math.round(settings.volume * 100)}%`;
+  rdValue.textContent = `${settings.renderDistance} chunks`;
 }
 
 sensSlider.addEventListener('input', () => {
@@ -969,6 +988,12 @@ volSlider.addEventListener('input', () => {
   settings.volume = Number(volSlider.value);
   volValue.textContent = `${Math.round(settings.volume * 100)}%`;
   audio.setVolume(settings.volume);
+  saveSettings();
+});
+rdSlider.addEventListener('input', () => {
+  settings.renderDistance = Number(rdSlider.value);
+  rdValue.textContent = `${settings.renderDistance} chunks`;
+  applyRenderDistance(); // re-tunes streaming radii + fog live
   saveSettings();
 });
 
@@ -1292,9 +1317,9 @@ document.addEventListener('pointerlockchange', () => {
   hadLock = locked;
 });
 
-// Initial menu state: player input off, settings loaded, Play focused so
-// Enter starts the game.
-loadSettings();
+// Initial menu state: player input off, Play focused so Enter starts the
+// game. (Settings were already loaded at the top of the module so the world
+// setup could read settings.renderDistance.)
 audio.setVolume(settings.volume); // apply saved volume (master gain is lazy)
 syncSettingsUi();
 applyFov();
