@@ -7,7 +7,7 @@ import { AIR, WATER, getBlock, getHardness, isSolid, isPlant, placeableBlocks } 
 import { saveGame, loadSave } from './save.js';
 import {
   loadWorldsIndex, saveWorldsIndex, getActiveWorld, findWorldBySeed,
-  createWorldEntry, setActiveWorld, hashSeed,
+  createWorldEntry, setActiveWorld, deleteWorldEntry, hashSeed,
   SHARED_WORLD_SEED, setPendingMultiplayer, takePendingMultiplayer,
 } from './worlds.js';
 import { createBlockTexture } from './textures.js';
@@ -27,7 +27,7 @@ import { MobManager } from './mobs.js';
 
 // Game state machine: 'menu' (title screen) → 'playing' ↔ 'paused'.
 // `menuPanel` tracks which panel is open on the title screen:
-// 'main' | 'settings' | 'help'.
+// 'main' | 'create' | 'worldlist' | 'settings' | 'help'.
 let state = 'menu';
 let menuPanel = 'main';
 
@@ -728,6 +728,11 @@ function showToast(text) {
 }
 
 function doSave(manual = false) {
+  // If the active world was deleted from the registry (world list), don't
+  // re-save it: the pagehide autosave fires during the reload that follows a
+  // delete, and `activeWorld` is still the captured (now deleted) entry —
+  // saving would orphan a save key a future world could inherit.
+  if (!worldsIndex.worlds.some((w) => w.id === activeWorld.id)) return;
   try {
     saveGame(world, player, selectedIndex, inventory, health, activeWorld.id);
     activeWorld.lastPlayed = Date.now();
@@ -786,20 +791,23 @@ function updateMenuStatus() {
 }
 
 // Switch which panel is visible on the title screen
-// ('main' | 'create' | 'settings' | 'help').
+// ('main' | 'create' | 'worldlist' | 'settings' | 'help').
 const panelCreate = document.getElementById('panel-create');
+const panelWorldlist = document.getElementById('panel-worldlist');
 function showPanel(name) {
   menuPanel = name;
   audio.uiClick();
   panelMain.style.display = name === 'main' ? 'flex' : 'none';
   panelCreate.style.display = name === 'create' ? 'flex' : 'none';
+  panelWorldlist.style.display = name === 'worldlist' ? 'flex' : 'none';
   panelSettings.style.display = name === 'settings' ? 'flex' : 'none';
   panelHelp.style.display = name === 'help' ? 'flex' : 'none';
   const focusTarget = {
-    main: 'btn-play', create: 'btn-create-world',
+    main: 'btn-play', create: 'btn-create-world', worldlist: 'btn-worldlist-back',
     settings: 'btn-settings-back', help: 'btn-help-back',
   }[name];
   if (focusTarget) document.getElementById(focusTarget).focus();
+  if (name === 'worldlist') renderWorldList();
 }
 
 // Active-world readout on the title screen + pause menu.
@@ -811,6 +819,95 @@ function renderWorldInfo() {
   if (pauseWorldInfoEl) pauseWorldInfoEl.textContent = text;
 }
 renderWorldInfo();
+
+// --- World list (Select World panel) ---------------------------------------
+// Lists every world in the registry, most recently played first. Clicking a
+// world saves the current one, makes the clicked world active and reloads —
+// the same robust switch flow as Create World. Deleting the active world
+// also reloads (the page re-initializes around the new active world); the
+// last remaining world can never be deleted.
+const worldListEl = document.getElementById('world-list');
+
+function formatLastPlayed(ts) {
+  if (!ts) return 'never played';
+  const mins = Math.floor((Date.now() - ts) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} d ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+function renderWorldList() {
+  worldListEl.textContent = '';
+  const sorted = [...worldsIndex.worlds]
+    .sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0));
+  if (!sorted.length) {
+    const empty = document.createElement('div');
+    empty.className = 'world-list-empty';
+    empty.textContent = 'No worlds yet — create one!';
+    worldListEl.appendChild(empty);
+    return;
+  }
+  for (const w of sorted) {
+    const isActive = w.id === worldsIndex.currentId;
+    const row = document.createElement('div');
+    row.className = 'world-row' + (isActive ? ' active' : '');
+
+    const info = document.createElement('div');
+    info.className = 'world-row-info';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'world-row-name';
+    nameEl.textContent = isActive ? `${w.name} ✓` : w.name;
+    const metaEl = document.createElement('div');
+    metaEl.className = 'world-row-meta';
+    metaEl.textContent =
+      `seed ${w.seed} · ${w.mode === 'survival' ? 'Survival' : 'Creative'} · ${formatLastPlayed(w.lastPlayed)}`;
+    info.appendChild(nameEl);
+    info.appendChild(metaEl);
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'world-row-delete';
+    delBtn.textContent = '✕';
+    const isLast = worldsIndex.worlds.length <= 1;
+    delBtn.disabled = isLast;
+    delBtn.title = isLast ? "Can't delete your only world" : `Delete "${w.name}"`;
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (isLast) return;
+      if (!confirm(`Delete "${w.name}" (seed ${w.seed})?\nThis deletes its save and cannot be undone.`)) return;
+      const wasActive = isActive;
+      deleteWorldEntry(worldsIndex, w.id);
+      audio.uiClick();
+      if (wasActive) {
+        // The active world is gone — reload so everything re-initializes
+        // around the new active world.
+        menuStatusEl.textContent = 'World deleted — reloading…';
+        setTimeout(() => location.reload(), 500);
+      } else {
+        renderWorldList();
+      }
+    });
+
+    row.appendChild(info);
+    row.appendChild(delBtn);
+    row.addEventListener('click', () => {
+      if (isActive) { showPanel('main'); return; } // already playing this one
+      doSave(false); // don't lose progress on the world we're leaving
+      setActiveWorld(worldsIndex, w.id);
+      menuStatusEl.textContent = `Loading "${w.name}"…`;
+      setTimeout(() => location.reload(), 500);
+    });
+
+    worldListEl.appendChild(row);
+  }
+}
+
+document.getElementById('btn-worlds').addEventListener('click', () => showPanel('worldlist'));
+document.getElementById('btn-worldlist-back').addEventListener('click', () => showPanel('main'));
+document.getElementById('btn-worldlist-new').addEventListener('click', () => showPanel('create'));
 
 // Name entry: persisted locally, sent to the server on connect and on change.
 const nameInput = document.getElementById('player-name');

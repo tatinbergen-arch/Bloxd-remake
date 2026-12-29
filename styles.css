@@ -245,7 +245,8 @@ html, body {
 /* On the title screen the panel is the left-hand button column */
 #panel-main,
 #panel-settings,
-#panel-help {
+#panel-help,
+#panel-worldlist {
   padding: 26px 34px;
 }
 
@@ -345,6 +346,92 @@ html, body {
 
 .mode-btn.selected span {
   color: rgba(255, 255, 255, 0.6);
+}
+
+/* World list (Select World panel) */
+.world-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 320px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.world-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.world-row:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.world-row.active {
+  border-color: #7ec850;
+  background: rgba(126, 200, 80, 0.14);
+}
+
+.world-row-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.world-row-name {
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.world-row-meta {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 11px;
+}
+
+.world-row-delete {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.world-row-delete:hover:not(:disabled) {
+  background: rgba(220, 80, 80, 0.25);
+  border-color: rgba(220, 80, 80, 0.55);
+  color: #fff;
+}
+
+.world-row-delete:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.world-list-empty {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+  padding: 12px;
 }
 
 /* Settings rows: label + live value on top, slider underneath */

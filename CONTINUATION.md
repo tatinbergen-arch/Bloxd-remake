@@ -188,8 +188,8 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
 - Repo at `C:\Users\Gebruiker\bloxd-remake`. Commits:
   - `602e1cc` — restore point before world-customization work.
   - `31d1743` — Piece A (world registry + Create World + modes + seed system).
-  - Piece C commit — see `git log` (chunk streaming + per-chunk lighting +
-    save-loss fix). Nothing pushed.
+  - `e16bf83` — Piece C (chunk streaming + per-chunk lighting + save-loss
+    fix). Nothing pushed.
 
 ---
 
