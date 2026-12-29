@@ -1,21 +1,25 @@
 # Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-29 (Pieces B, D, E, F and G complete + verified + committed;
-hosting prep done — repo pushed to GitHub, Render service live).
+Last updated: 2026-12-29 (Pieces B, D, E, F, G, H, I complete + verified +
+committed; Piece J1 — realistic-lighting track step 1 — complete + verified +
+committed; hosting prep done — repo pushed to GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: Pieces A, C, B, D, E, F and G are DONE and VERIFIED.
+> ## ✅ CURRENT STATE: Pieces A, C, B, D, E, F, G, H, I and J1 are DONE and VERIFIED.
 > The game loads cleanly, streams chunks as the player walks, unloads far
 > chunks, has a world-list UI (multi-world management), a render-distance
 > video setting, a Minecraft-style inventory (owned-only hotbar/grid with
-> clear counts), and a full tool system: materials + 9 tools (wood/stone/iron
+> clear counts), a full tool system: materials + 9 tools (wood/stone/iron
 > × pickaxe/axe/shovel) with a tool belt (click + Q to cycle), a Minecraft-
 > style 3×3 shaped crafting grid (14 recipes), tool speed multipliers and
-> ore tier gating. The repo is pushed to GitHub and deployed on Render
-> (live). All regressions pass (60 fps, zero console errors). Last commit:
-> see section 3 (Git). **Next task: a backlog feature** (section 7).
+> ore tier gating, the Blop mob makeover, auto step-up + streak mining, and —
+> new in **Piece J1** — ACES filmic tone mapping plus smooth per-corner
+> lighting (soft torchlight falloff, blended cave/overhang edges). The repo is
+> pushed to GitHub and deployed on Render (live). All regressions pass (60 fps,
+> zero console errors). Last commit: see section 3 (Git). **Next task: Piece
+> J2** (sun shadow maps + flickering torch point lights) — section 4.
 
 ---
 
@@ -341,6 +345,55 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
       collected); streak stopped at iron ore with the gating toast; jump
       unaffected; test world restored; 60 fps; zero errors.
 
+21. **Piece J1 — ACES tone mapping + smooth lighting (commit `a0e088d`, verified):**
+    First piece of the **realistic-lighting track** (user explicitly chose the
+    heavier shader direction over the safe-minimal option). Staging agreed:
+    **J1** tone mapping + smooth lighting → **J2** sun shadow maps + torch
+    flicker → **J3** bloom → **J4** water/wind flourishes. PBR skipped (style
+    clash). The game was "not meant to look like bloxd" — do NOT preserve the
+    flat look.
+    - **Tone mapping** (`src/main.js`): `renderer.toneMapping =
+      THREE.ACESFilmicToneMapping`, `toneMappingExposure = 1.25`. Exposure was
+      tuned against pixel-luminance measurements (noon, fixed camera,
+      `gl.readPixels` mean): center −3.3%, full frame +3.4% vs the pre-change
+      baseline — essentially identical brightness, but highlights now roll off
+      like film instead of clipping.
+    - **Sky dome** (`src/sky.js`): the dome fragment shader now ends with
+      `#include <tonemapping_fragment>` + `#include <colorspace_fragment>` so
+      it runs through the same pipeline as every other material. Verified safe
+      on vendored r160: non-Raw ShaderMaterial gets the standard prefix,
+      `toneMappingExposure` auto-uploads for all materials, and the built-in
+      order is opaque → tonemapping → colorspace → fog (fog color pre-converted
+      to output space), so the dome matches fogged geometry exactly at the
+      horizon.
+    - **Smooth lighting** (`src/world.js`): per-corner light averages replace
+      the flat per-face sample. `computeFaceSmoothLights` fills a 3×3 grid of
+      light samples around the face's neighbour block (memoised per chunk mesh
+      in a 1-block-halo cache: `Float32Array` factors + `Uint8Array` state,
+      key `((lx+1)*HALO + (lz+1))*WORLD_HEIGHT + y`, `HALO = CHUNK_SIZE+2`).
+      Opaque samples are EXCLUDED from corner averages (AO already darkens
+      corners that hug solids). Each corner averages its 4 touching samples
+      (N, N+t1·o1, N+t2·o2, diagonal). Applied to opaque AND water faces;
+      plants stay flat by design. Missing-neighbour chunks sample 0 exactly
+      like the old flat lighting (no regression).
+    - **Bug found + fixed during verification:** `faceOpaqueGrid` (per-face
+      scratch marking opaque samples) was never reset between faces — a stale
+      opaque mark from an earlier face poisoned every later face, collapsing
+      corner averages to the centre sample (flat output). Fix:
+      `faceOpaqueGrid.fill(0)` at the top of `computeFaceSmoothLights`.
+      Diagnosed by instrumenting the served module via a blob-URL import and
+      tracing cache decisions — direct call on a fresh instance gave smooth
+      values, in-loop call gave flat; the trace proved stale grid marks.
+    - Verified in browser: toneMapping=4/exposure 1.25 active; dome compiles
+      and renders (zero errors); per-corner vertex colors proven — mid-floor
+      face matches hand-computed averages exactly ([0.8605,0.8452,0.845] per
+      corner), torch face shows a real gradient (0.8915 torch-side → 0.8605
+      far-side), 1314/1933 faces vary; water 487/5306 faces vary (water has no
+      AO, so purely smooth light); plants 0/4914 vary (flat by design);
+      60 fps idle, p50 16.9 ms while moving (worst-case hitches come from
+      chunk generation at 3× walk speed, pre-existing); chunk meshing averages
+      21.7 ms; zero console errors.
+
 ### Key constants
 - Block ids: AIR=0, GRASS=1, DIRT=2, STONE=3, SAND=4, WOOD=5, LEAVES=6,
   WATER=7, PLANKS=8, BEDROCK=9, TALL_GRASS=10, FLOWER_RED=11, FLOWER_YELLOW=12,
@@ -404,6 +457,8 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
   - `de52bb2` — Piece H (Blop makeover: face mapping fix, fur textures,
     ears/tail, blink/look-at animation).
   - `de1245f` — Piece I (auto step-up + streak mining).
+   - `a0e088d` — Piece J1 (ACES tone mapping + smooth per-corner lighting;
+     realistic-lighting track step 1).
 
 ---
 
@@ -412,10 +467,13 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
 The agreed sequence **A → C → B → D is COMPLETE**, plus **Piece E** (slot-grid
 inventory), **Piece F** (Minecraft-style survival inventory), **Piece G** (tool
 tiers + crafting), **Piece H** (Blop makeover), **Piece I** (auto step-up +
-streak mining) and **hosting prep** (repo on GitHub, Render service live).
+streak mining), **Piece J1** (tone mapping + smooth lighting), and **hosting
+prep** (repo on GitHub, Render service live).
 
-**CURRENT TASK: none — ask the user which backlog feature to build next
-(section 7).** Piece I was the user's request of Dec 29 and is complete.
+**CURRENT TASK: Piece J2 — sun shadow maps + flickering torch point lights**
+(realistic-lighting track step 2; see section 7 for the J-track staging).
+Piece J1 was the user's request of Dec 29 (the heavier shader direction) and
+is complete.
 
 ### 4.1 Open question for the user (carried over)
 - Custom-seed worlds are singleplayer-only for now (multiplayer always uses
@@ -492,6 +550,16 @@ The assistant verifies programmatically in the **in-app browser** via
 - ~~Tool tiers / mining progression~~ — DONE (Piece G)
 - ~~Mob makeover~~ — DONE (Piece H: face fix, fur, ears/tail, blink/look-at)
 - ~~Auto step-up + streak mining~~ — DONE (Piece I, user request Dec 29)
+- **Realistic-lighting track** (user chose the heavier shader direction Dec 29;
+  game was "not meant to look like bloxd" — do NOT preserve the flat look):
+  - ~~J1: ACES tone mapping + smooth per-corner lighting~~ — DONE (Piece J1,
+    commit `a0e088d`)
+  - **J2: sun shadow maps (player-following, texel-snapped) + flickering torch
+    point lights (capped ~4)** — NEXT
+  - J3: bloom (vendor Three.js post-processing addons locally; torches/lights
+    glow at night)
+  - J4: shader flourishes (water fresnel/depth tint, wind sway on leaves)
+  - PBR materials SKIPPED (style clash)
 - More recipes (stone bricks, etc.)
 - ~~Slot-grid inventory UI~~ — DONE (Piece E)
 - ~~Video settings (render distance)~~ — DONE (Piece D)
