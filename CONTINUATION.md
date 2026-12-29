@@ -3,16 +3,18 @@
 Last updated: 2026-12-29 (Pieces B, D, E, F, G, H, I complete + verified +
 committed; Piece J1 — realistic-lighting track step 1 — complete + verified +
 committed; **Piece J2 — shadow maps + torch flicker — CODE COMMITTED
-(`8a433c5`), PARTIALLY VERIFIED, NOT YET PUSHED**; hosting prep done — repo
-pushed to GitHub, Render service live).
+(`8a433c5`), PUSHED + LIVE, PARTIALLY VERIFIED**; **NEW: server.js security
+hardening proposal recorded in section 4.3 — NOT implemented**; hosting prep
+done — repo pushed to GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ⚠️ CURRENT STATE: J2 IS MID-VERIFICATION. Code is committed locally
-> (`8a433c5`) but NOT pushed. Shadows + torch lights are coded and mostly
-> verified; a few checks remain (section 4). Everything through **Piece J1**
-> is DONE, VERIFIED, PUSHED and LIVE.
+> ## ⚠️ CURRENT STATE: J2 IS MID-VERIFICATION. Code is committed (`8a433c5`),
+> pushed and LIVE (verified: the deployed main.js/world.js contain the J2
+> code). Shadows + torch lights are coded and mostly verified; a few checks
+> remain (section 4, entry 22 checklist). Everything through **Piece J1** is
+> DONE, VERIFIED, PUSHED and LIVE.
 > The game loads cleanly, streams chunks as the player walks, unloads far
 > chunks, has a world-list UI (multi-world management), a render-distance
 > video setting, a Minecraft-style inventory (owned-only hotbar/grid with
@@ -22,9 +24,11 @@ exact next task.
 > ore tier gating, the Blop mob makeover, auto step-up + streak mining, and —
 > new in **Piece J1** — ACES filmic tone mapping plus smooth per-corner
 > lighting. **Piece J2 (WIP)** adds sun shadow maps + flickering torch point
-> lights. The repo is pushed to GitHub through `56abdf2` and deployed on
-> Render (live — serving J1, NOT J2 yet). **Next task: finish J2 verification
-> + push** — section 4.
+> lights. The repo is pushed to GitHub through `5021652` and deployed on
+> Render (live — serving J2 code). **Next tasks: (1) finish J2 verification**
+> — section 4, entry 22 checklist; **(2) server.js security hardening**
+> (user proposal, verified — ⚠️ its CSP as written breaks the game, see
+> section 4.3).**
 
 ---
 
@@ -528,10 +532,12 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
   - `de1245f` — Piece I (auto step-up + streak mining).
    - `a0e088d` — Piece J1 (ACES tone mapping + smooth per-corner lighting;
      realistic-lighting track step 1).
-   - `56abdf2` — docs (Piece J1 + J2 task). **(last PUSHED/LIVE commit.)**
-   - `8a433c5` — Piece J2 WIP (shadow maps + torch point lights). **(LOCAL
-     ONLY — not pushed yet.)** Finish verification (entry 22 checklist), then
-     push.
+   - `56abdf2` — docs (Piece J1 + J2 task).
+   - `8a433c5` — Piece J2 WIP (shadow maps + torch point lights).
+   - `850d9a7` — docs (Piece J2 WIP state + resume checklist).
+   - `5021652` — docs (README pointer updated to J2 resume state).
+     **(last PUSHED/LIVE commit — live site verified serving J2 code.)**
+   - Next commit will be the security-hardening docs entry (section 4.3).
 
 ---
 
@@ -544,15 +550,22 @@ streak mining), **Piece J1** (tone mapping + smooth lighting), and **hosting
 prep** (repo on GitHub, Render service live).
 
 **CURRENT TASK: FINISH Piece J2 — sun shadow maps + flickering torch point
-lights** (realistic-lighting track step 2). The J2 code is **committed locally
-(`8a433c5`) but NOT pushed and NOT fully verified** — the user paused the
-session mid-verification on Dec 29. **Resume here:** run the "REMAINING before
+lights** (realistic-lighting track step 2). The J2 code is **committed
+(`8a433c5`), pushed and LIVE** (verified: the deployed main.js/world.js
+contain the J2 code) but NOT fully verified — the user paused the session
+mid-verification on Dec 29. **Resume here:** run the "REMAINING before
 J2 can ship" checklist in **entry 22** (section 3) — chiefly the flicker-over-
 time A/B (place a torch first; the old test torch was unrecorded and vanished
-on reload), then cleanup, docs commit, `git push`, and live-redeploy check.
+on reload), then cleanup and a docs commit.
 After J2 ships, continue the J-track: **J3** bloom → **J4** water/wind
 flourishes (section 7). Piece J1 (tone mapping + smooth lighting) is complete,
 verified, pushed and live.
+
+**QUEUED TASK (user, Dec 29): server.js security hardening** — full proposal
+recorded in **section 4.3** (path allowlist + security headers). ⚠️ Verified:
+the proposal's CSP as written BREAKS the game (blocks the inline importmap);
+section 4.3 has the fix options + a resume checklist. Implement after J2
+verification, or when the user asks.
 
 ### 4.1 Open question for the user (carried over)
 - Custom-seed worlds are singleplayer-only for now (multiplayer always uses
@@ -566,6 +579,137 @@ verified, pushed and live.
   then reads `activeWorld` must remember it can be stale (the doSave guard
   in Piece B handles the delete case). A getter re-reading the registry
   would be a cleaner long-term fix if more registry mutation is added.
+
+### 4.3 PENDING TASK: server.js security hardening (user proposal, Dec 29)
+
+The user supplied a concrete two-part hardening proposal for `server.js`
+(static file serving + WebSocket on port 8080). It is NOT implemented yet —
+implement it after J2 ships (or when the user asks). **⚠️ The proposal's CSP
+as written BREAKS the game — see the verified findings below before
+implementing.**
+
+#### Part 1 — Restrict publicly served paths (allowlist)
+
+Add an allowlist and 404 everything outside it (before `fs.readFile`):
+
+```js
+// Toegestane bestanden (exact)
+const ALLOWED_FILES = new Set([
+  '/',            // index.html
+  '/index.html',
+  '/styles.css',
+  '/package.json',
+  '/package-lock.json',
+  '/README.md',
+]);
+
+// Toegestane mappen (prefix)
+const ALLOWED_DIRS = ['/src/', '/vendor/three/'];
+
+const isAllowedPath = (p) => {
+  if (ALLOWED_FILES.has(p)) return true;
+  return ALLOWED_DIRS.some((d) => p.startsWith(d));
+};
+```
+
+In the request-handler, vóór `fs.readFile`:
+
+```js
+if (!isAllowedPath(urlPath)) {
+  res.writeHead(404); res.end('Not found'); return;
+}
+```
+
+Zo worden `/server.js` en `/world-data.json` automatisch 404 (net als
+`/robots.txt`, `/.env` etc.).
+
+**Verified against the actual repo (Dec 29):** all six ALLOWED_FILES exist at
+root; `index.html` only references `styles.css`, `src/main.js` (covered by
+`/src/`) and a `data:`-URI favicon — the allowlist is complete. OPTIONAL
+tightening: `/package.json`, `/package-lock.json` and `/README.md` are NOT
+needed by the game; dropping them from the allowlist avoids leaking
+dependency/version info. Ask the user before removing them.
+
+#### Part 2 — Security headers on ALL responses
+
+```js
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  // CSP: alleen zelf, WebSocket op hetzelfde origin toegestaan
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws:; object-src 'none'",
+};
+```
+
+And merge into every 200 response:
+
+```js
+res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', ...SECURITY_HEADERS });
+```
+
+#### ⚠️ VERIFIED FINDING: the proposal's CSP breaks the game
+
+Empirically tested in the in-app browser (Dec 29) with two throwaway pages
+served by the real server (meta-CSP, identical enforcement to headers; files
+deleted after the test):
+
+- **Strict CSP as proposed** (`script-src 'self'`, no `'unsafe-inline'`):
+  the inline `<script type="importmap">` in `index.html` (lines 9–15 — it maps
+  `three` → `./vendor/three/three.module.js`) is BLOCKED by CSP ("Executing
+  inline script violates the following Content Security Policy directive
+  'script-src 'self'... The action has been blocked."). Result: `three` cannot
+  be resolved, **the game does not load at all**.
+- **With `'unsafe-inline'` added to script-src**: works — importmap honored,
+  `three r160` loads.
+
+So the proposal's note ("vandaar 'unsafe-inline' voor style/script") is only
+half-applied in its own CSP string: `'unsafe-inline'` is present for
+`style-src` but MISSING from `script-src`. Fix options (decide with the user):
+
+1. **Add `'unsafe-inline'` to script-src** (simplest; matches the proposal's
+   stated intent). Slightly weaker CSP, but the game has no user-generated
+   HTML injection surface (chat renders via textContent), so risk is low.
+2. **Remove the importmap entirely**: change every `from 'three'` import to a
+   relative path (`./vendor/three/three.module.js` / `../vendor/three/...`).
+   Then `script-src 'self'` works with zero inline scripts — strongest CSP,
+   but touches every module that imports three (main.js, world.js, sky.js,
+   etc.). Importmaps CANNOT be moved to an external file (no `src` support).
+3. **Hash the importmap script** (`'sha256-...'`): works but brittle — the
+   hash changes whenever index.html changes. Not recommended for this project.
+
+#### Other verification notes for implementation
+
+- `style-src 'self' 'unsafe-inline'` is correct as proposed: index.html has
+  5 inline `style="..."` attributes (covered); the 21 `.style.` assignments
+  in main.js are CSSOM and NOT subject to CSP.
+- `img-src 'self' data:` covers the `data:`-URI favicon. ✓
+- `connect-src 'self' ws:` — on the LIVE site (https) multiplayer uses
+  `wss://` to the same host; modern browsers treat `connect-src 'self'` as
+  covering same-host wss, but TEST multiplayer on the live site after
+  deploying. If it fails, add `wss:` explicitly (looser) or rely on 'self'
+  only.
+- `X-Frame-Options: DENY` — verify the in-app browser still renders the game
+  (it uses a webview, likely fine, but the whole verification workflow
+  depends on it).
+- OPTIONAL follow-up (not in the proposal): the WebSocket server has no
+  Origin check — any website the user visits could open a WS connection to
+  the server (CSWSH) and join/edit the shared world. A small Origin-header
+  allowlist in `wss.on('connection')` would close this. ASK before adding.
+
+#### Resume checklist (when implementing)
+
+1. Decide the script-src fix with the user (option 1 recommended for now).
+2. Apply allowlist + security headers to `server.js` (keep the existing
+   path-traversal guard — allowlist is ADDITIONAL, not a replacement).
+3. Restart the local server (server.js changed — see section 2 for the
+   restart pattern).
+4. Verify: game loads (importmap resolves, three r160), `/server.js` → 404,
+   `/world-data.json` → 404, `/../server.js` → 403/404, headers present on
+   `/` (check via fetch in evaluate: `resp.headers.get('x-frame-options')`).
+5. Verify multiplayer still connects locally (ws same-port) and, after push,
+   on the live site.
+6. Commit + push (auto-redeploy).
 
 ---
 
@@ -645,13 +789,17 @@ The assistant verifies programmatically in the **in-app browser** via
   - ~~J1: ACES tone mapping + smooth per-corner lighting~~ — DONE (Piece J1,
     commit `a0e088d`)
   - **J2: sun shadow maps (player-following) + flickering torch point lights
-    (capped 4)** — **WIP: code committed `8a433c5` (local, NOT pushed),
-    partially verified. Finish the entry-22 checklist, then push.** (Texel-
-    snapping was deferred — normalBias used instead; revisit if shadow crawl.)
+    (capped 4)** — **WIP: code committed `8a433c5`, PUSHED + LIVE, partially
+    verified. Finish the entry-22 checklist.** (Texel-snapping was deferred —
+    normalBias used instead; revisit if shadow crawl.)
   - J3: bloom (vendor Three.js post-processing addons locally; torches/lights
     glow at night)
   - J4: shader flourishes (water fresnel/depth tint, wind sway on leaves)
   - PBR materials SKIPPED (style clash)
+- **server.js security hardening** (user proposal Dec 29) — RECORDED in
+  section 4.3, NOT implemented. ⚠️ Verified: the proposal's CSP as written
+  breaks the game (blocks the inline importmap); section 4.3 has fix options
+  + resume checklist.
 - More recipes (stone bricks, etc.)
 - ~~Slot-grid inventory UI~~ — DONE (Piece E)
 - ~~Video settings (render distance)~~ — DONE (Piece D)
