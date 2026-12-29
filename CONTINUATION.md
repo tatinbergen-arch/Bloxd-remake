@@ -2,12 +2,17 @@
 
 Last updated: 2026-12-29 (Pieces B, D, E, F, G, H, I complete + verified +
 committed; Piece J1 — realistic-lighting track step 1 — complete + verified +
-committed; hosting prep done — repo pushed to GitHub, Render service live).
+committed; **Piece J2 — shadow maps + torch flicker — CODE COMMITTED
+(`8a433c5`), PARTIALLY VERIFIED, NOT YET PUSHED**; hosting prep done — repo
+pushed to GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: Pieces A, C, B, D, E, F, G, H, I and J1 are DONE and VERIFIED.
+> ## ⚠️ CURRENT STATE: J2 IS MID-VERIFICATION. Code is committed locally
+> (`8a433c5`) but NOT pushed. Shadows + torch lights are coded and mostly
+> verified; a few checks remain (section 4). Everything through **Piece J1**
+> is DONE, VERIFIED, PUSHED and LIVE.
 > The game loads cleanly, streams chunks as the player walks, unloads far
 > chunks, has a world-list UI (multi-world management), a render-distance
 > video setting, a Minecraft-style inventory (owned-only hotbar/grid with
@@ -16,10 +21,10 @@ exact next task.
 > style 3×3 shaped crafting grid (14 recipes), tool speed multipliers and
 > ore tier gating, the Blop mob makeover, auto step-up + streak mining, and —
 > new in **Piece J1** — ACES filmic tone mapping plus smooth per-corner
-> lighting (soft torchlight falloff, blended cave/overhang edges). The repo is
-> pushed to GitHub and deployed on Render (live). All regressions pass (60 fps,
-> zero console errors). Last commit: see section 3 (Git). **Next task: Piece
-> J2** (sun shadow maps + flickering torch point lights) — section 4.
+> lighting. **Piece J2 (WIP)** adds sun shadow maps + flickering torch point
+> lights. The repo is pushed to GitHub through `56abdf2` and deployed on
+> Render (live — serving J1, NOT J2 yet). **Next task: finish J2 verification
+> + push** — section 4.
 
 ---
 
@@ -394,6 +399,70 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
       chunk generation at 3× walk speed, pre-existing); chunk meshing averages
       21.7 ms; zero console errors.
 
+22. **Piece J2 — sun shadow maps + flickering torch point lights
+    (commit `8a433c5`, WIP — code committed, PARTIALLY VERIFIED, NOT PUSHED):**
+    Realistic-lighting track step 2. **STOPPED MID-VERIFICATION at the user's
+    request (Dec 29) — this is the exact resume point.** What is coded:
+    - **Shadow maps** (`src/main.js`): `renderer.shadowMap.enabled = true`,
+      type `PCFSoftShadowMap`, `sun.castShadow = true`, 2048×2048 map,
+      ortho shadow camera ±`SHADOW_EXTENT` (40) blocks, near 0.5 / far 300,
+      `bias -0.0005`, `normalBias 0.05`. `sun.target` added to the scene.
+      Opaque chunk meshes (`slot === 'mesh'` in `swapMesh`) get
+      `castShadow`/`receiveShadow`; plants + water do NOT (alphaTest plants
+      would shadow wrong; water is transparent).
+    - **Shadow camera follow** (animate loop, `state === 'playing'`): each
+      frame reads `sunDir = sun.position.clone().normalize()` (the sky system
+      sets `sun.position` to `sunDir*100` just before), then repositions the
+      sun to `player + sunDir*80` (y = `max(sunDir.y,0.1)*80 + 40`) and the
+      target to `(player.x, 0, player.z)`. Texel-snapping was NOT implemented
+      (comment in code explains normalBias is deemed sufficient for this
+      style) — revisit if shadow crawl is noticed while walking.
+    - **Torch point lights** (`src/main.js` + `src/world.js`): pool of
+      `TORCH_LIGHT_COUNT = 4` `PointLight(0xffaa44, 0, 14, 1.5)`, initially
+      invisible. `World.torchPositions` (Set of `"x,y,z"`) is maintained in
+      `setBlock` (add when a block becomes TORCH, delete when it stops being
+      one) and pruned per-chunk on unload. `updateTorchLights()` runs every
+      0.25 s: collects torches within 20 blocks of the player, sorts by
+      distance, assigns the 4 nearest to the pool; base intensity =
+      `0.3 + (1 - lastDaylight) * 1.2` (brighter at night). Per-frame flicker
+      modulates each light's intensity by a product of three sines (per-light
+      phase offset `i*1.7`).
+    - **Verified so far (browser, in-app):**
+      - Shadows RENDER: proper A/B test (toggle `shadowMap.enabled` +
+        `material.needsUpdate = true` on all materials + re-render) at a LOW
+        sun angle (time 0.32): ground avg luminance 55.05 with shadows vs
+        60.25 without (−5.2, ≈8.6% darker). ⚠️ EARLIER flawed tests showed
+        "no difference" — two traps: (a) toggling `shadowMap.enabled` at
+        runtime does NOT recompile shaders unless materials get
+        `needsUpdate = true`; (b) at noon the sun is near-overhead so shadows
+        hide directly under objects — always test shadows at a low sun angle.
+      - Shadow camera FOLLOWS the player: teleport +20 X → next frame
+        `sun.target.position.x` matches the new player x (113.3).
+      - Torch light ACTIVATES + flickers (gen-74 session): placed a torch 3
+        blocks ahead (`setBlock(...,13,false)`), waited ~0.5 s → one pool
+        light visible at the torch position, baseIntensity 0.3, live
+        intensity 0.255 (flicker multiplier active).
+      - 57.8 fps with shadows on, zero console errors, `node --check` passes.
+    - **REMAINING before J2 can ship (resume checklist):**
+      1. Flicker-over-time A/B: place a torch (`setBlock(x,y,z,13,false)`,
+         ≥4 blocks from the player), wait ≥0.5 s for `updateTorchLights`,
+         then sample a visible pool light's `intensity` twice ~300 ms apart —
+         values must differ. (The gen-77 attempt returned an empty array
+         ONLY because the earlier test torch was unrecorded and vanished on
+         reload — not a bug. Re-place a torch first.)
+      2. Optional: confirm torch light is brighter at night
+         (`skySystem.setTime(0.0)` → baseIntensity should rise toward 1.5).
+      3. Cleanup: any test scaffolding was placed with `record=false` so it
+         is NOT saved — a reload clears it. Confirm the world renders clean.
+      4. Commit docs (this file), push `main` (auto-redeploys on Render),
+         verify the live site serves the J2 `main.js` (grep for
+         `SHADOW_EXTENT` / `torchPositions`).
+      5. Then proceed to J3 (bloom) per the staging in section 7.
+    - **Known open concern (non-blocking):** shadow-map quality at the edge
+      of the 80×80 ortho extent is untested; if shadows pop/fade at the
+      render-distance boundary, consider scaling `SHADOW_EXTENT` with
+      `settings.renderDistance`.
+
 ### Key constants
 - Block ids: AIR=0, GRASS=1, DIRT=2, STONE=3, SAND=4, WOOD=5, LEAVES=6,
   WATER=7, PLANKS=8, BEDROCK=9, TALL_GRASS=10, FLOWER_RED=11, FLOWER_YELLOW=12,
@@ -459,6 +528,10 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
   - `de1245f` — Piece I (auto step-up + streak mining).
    - `a0e088d` — Piece J1 (ACES tone mapping + smooth per-corner lighting;
      realistic-lighting track step 1).
+   - `56abdf2` — docs (Piece J1 + J2 task). **(last PUSHED/LIVE commit.)**
+   - `8a433c5` — Piece J2 WIP (shadow maps + torch point lights). **(LOCAL
+     ONLY — not pushed yet.)** Finish verification (entry 22 checklist), then
+     push.
 
 ---
 
@@ -470,10 +543,16 @@ tiers + crafting), **Piece H** (Blop makeover), **Piece I** (auto step-up +
 streak mining), **Piece J1** (tone mapping + smooth lighting), and **hosting
 prep** (repo on GitHub, Render service live).
 
-**CURRENT TASK: Piece J2 — sun shadow maps + flickering torch point lights**
-(realistic-lighting track step 2; see section 7 for the J-track staging).
-Piece J1 was the user's request of Dec 29 (the heavier shader direction) and
-is complete.
+**CURRENT TASK: FINISH Piece J2 — sun shadow maps + flickering torch point
+lights** (realistic-lighting track step 2). The J2 code is **committed locally
+(`8a433c5`) but NOT pushed and NOT fully verified** — the user paused the
+session mid-verification on Dec 29. **Resume here:** run the "REMAINING before
+J2 can ship" checklist in **entry 22** (section 3) — chiefly the flicker-over-
+time A/B (place a torch first; the old test torch was unrecorded and vanished
+on reload), then cleanup, docs commit, `git push`, and live-redeploy check.
+After J2 ships, continue the J-track: **J3** bloom → **J4** water/wind
+flourishes (section 7). Piece J1 (tone mapping + smooth lighting) is complete,
+verified, pushed and live.
 
 ### 4.1 Open question for the user (carried over)
 - Custom-seed worlds are singleplayer-only for now (multiplayer always uses
@@ -540,6 +619,17 @@ The assistant verifies programmatically in the **in-app browser** via
 - Git: commit after each verified piece so there's always a restore point.
 - Lake location (seed 1337): water around x −64..−60, z −96..−108, y 21..22
   (NOT z −64..−33 as older notes said).
+- **Shadow A/B testing (J2):** toggling `renderer.shadowMap.enabled` at runtime
+  does NOT recompile material shaders — you MUST set `material.needsUpdate =
+  true` on every material and re-render before the change takes effect, or both
+  samples use the same program and show "no difference". ALSO: test shadows at
+  a LOW sun angle (`skySystem.setTime(0.32)`); at noon the sun is near-overhead
+  and shadows hide directly under objects, so a top-down view shows nothing.
+- **CONTINUATION.md editing:** the file uses em-dashes (—) and some list lines
+  have irregular leading spaces (2 vs 3 vs 5). The edit tool needs EXACT
+  whitespace — when a match fails, dump the line with
+  `Get-Content -Encoding UTF8` and check `lead=` (leading-space count) before
+  retrying. Do NOT read it with default encoding (mojibake on the dashes).
 
 ---
 
@@ -554,8 +644,10 @@ The assistant verifies programmatically in the **in-app browser** via
   game was "not meant to look like bloxd" — do NOT preserve the flat look):
   - ~~J1: ACES tone mapping + smooth per-corner lighting~~ — DONE (Piece J1,
     commit `a0e088d`)
-  - **J2: sun shadow maps (player-following, texel-snapped) + flickering torch
-    point lights (capped ~4)** — NEXT
+  - **J2: sun shadow maps (player-following) + flickering torch point lights
+    (capped 4)** — **WIP: code committed `8a433c5` (local, NOT pushed),
+    partially verified. Finish the entry-22 checklist, then push.** (Texel-
+    snapping was deferred — normalBias used instead; revisit if shadow crawl.)
   - J3: bloom (vendor Three.js post-processing addons locally; torches/lights
     glow at night)
   - J4: shader flourishes (water fresnel/depth tint, wind sway on leaves)
