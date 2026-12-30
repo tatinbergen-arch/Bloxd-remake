@@ -698,6 +698,78 @@ body:not(.playing) #blockname {
   text-shadow: 0 1px 2px #000;
 }
 
+/* Armor row (Piece K2): 4 slots, centered. Inert until the armor system
+   (K4) — rendered with a dashed border so it reads as "locked". */
+.inv-armor-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 52px));
+  gap: 6px;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+/* Hotbar row inside the E-menu: same 9-wide grid as the main inventory, but
+   separated by a rule so it reads as the belt you equip from. */
+.inv-hotbar-row {
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 2px solid rgba(255, 255, 255, 0.18);
+}
+
+/* The hotbar slot matching the currently selected belt slot. */
+.inv-slot.hotbar-selected {
+  border-color: #ffd75e;
+  box-shadow: 0 0 8px rgba(255, 215, 94, 0.45);
+}
+
+/* Armor slot placeholder (K2): shown but not yet interactive. */
+.inv-slot.armor-inert {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.22);
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+
+/* Cursor-held stack ghost (Piece K2): a floating slot that follows the mouse
+   while you carry a stack. pointer-events:none so clicks pass through to the
+   slots underneath. */
+#inv-cursor-stack {
+  position: fixed;
+  display: none;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 200;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.45);
+  align-items: center;
+  justify-content: center;
+}
+
+#inv-cursor-stack .swatch {
+  width: 30px;
+  height: 30px;
+  border-radius: 4px;
+  box-shadow: inset -3px -3px 0 rgba(0, 0, 0, 0.25), inset 3px 3px 0 rgba(255, 255, 255, 0.18);
+}
+
+#inv-cursor-stack svg {
+  width: 30px;
+  height: 30px;
+}
+
+#inv-cursor-stack .count {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 2px #000, 0 0 3px rgba(0, 0, 0, 0.9);
+}
+
 /* Crafting area (Piece G2): 3×3 grid → arrow → output slot, like a real
    crafting table. Cells are click-to-place; the output glows when a recipe
    matches and is clicked to craft. */

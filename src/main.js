@@ -18,7 +18,7 @@ import { settings, loadSettings, saveSettings } from './settings.js';
 import { Network } from './network.js';
 import { AudioEngine } from './audio.js';
 import { Physics } from './physics.js';
-import { Inventory, isCollectible, descName, maxStack } from './inventory.js';
+import { Inventory, isCollectible, descName, maxStack, sameDesc } from './inventory.js';
 import { matchRecipe } from './recipes.js';
 import { getItem, TIERS, ITEMS, itemIconSVG, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
@@ -296,6 +296,7 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get gameMode() { return gameMode; },
   get worldsIndex() { return worldsIndex; },
   get inventory() { return inventory; },
+  get heldStack() { return heldStack; },
   get health() { return health; },
   get openInventory() { return openInventory; },
   get closeInventory() { return closeInventory; },
@@ -1042,12 +1043,14 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Autosave every 30 s, and whenever the page gets hidden or unloaded.
+// Autosave every 30 s, and whenever the page gets hidden or unloaded. A stack
+// held on the cursor is returned to the inventory first, so reloading the page
+// with a stack "in hand" never loses it.
 setInterval(() => doSave(false), 30000);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') doSave(false);
+  if (document.visibilityState === 'hidden') { returnHeldStack(); doSave(false); }
 });
-window.addEventListener('pagehide', () => doSave(false));
+window.addEventListener('pagehide', () => { returnHeldStack(); doSave(false); });
 
 // ---------------------------------------------------------------------------
 // Menus: title screen (state 'menu') and pause overlay (state 'paused')
@@ -1395,7 +1398,11 @@ document.getElementById('btn-quit').addEventListener('click', () => setState('me
 // Inventory & crafting overlay (E)
 // ---------------------------------------------------------------------------
 const invGridEl = document.getElementById('inv-grid');
-const invItemsEl = document.getElementById('inv-items');
+const invArmorEl = document.getElementById('inv-armor');
+const invHotbarEl = document.getElementById('inv-hotbar');
+const invArmorSectionEl = document.getElementById('inv-armor-section');
+const invHotbarSectionEl = document.getElementById('inv-hotbar-section');
+const invGridSubtitleEl = document.getElementById('inv-grid-subtitle');
 const invSummaryEl = document.getElementById('inv-summary');
 const invHintEl = document.getElementById('inv-hint');
 const craftGridEl = document.getElementById('craft-grid');
@@ -1403,10 +1410,18 @@ const craftOutputEl = document.getElementById('craft-output');
 const craftHintEl = document.getElementById('craft-hint');
 const craftPickerEl = document.getElementById('craft-picker');
 
-// Slot-grid interaction state: the slot index currently "held" for a swap.
-// null = nothing held. Clicking a slot picks it up; clicking another slot
-// swaps their contents; clicking the held slot again (or Esc) cancels.
-let pickedSlot = null;
+// Slot interaction state (Piece K2): the stack currently "held" on the
+// cursor. null = nothing held. Left-click a slot to pick its stack up;
+// left-click another slot to place / merge / swap. Drag & drop works too
+// (mousedown picks up, mouseup places). Right-click splits a stack in half;
+// right-click while holding places a single item. Esc / closing the menu
+// returns the held stack to the inventory — nothing is ever lost.
+let heldStack = null;   // { desc, count } | null
+let heldOrigin = null;  // slot index the held stack was picked up from (null = unknown)
+let heldOriginEmptied = false; // true if that origin slot ended up empty (whole-stack pickup)
+let pressState = null;  // { originSlot, pickedUp } | null — the current mouse press
+let lastMouseX = 0, lastMouseY = 0;
+const invCursorEl = document.getElementById('inv-cursor-stack');
 
 function swatchFor(def) {
   const sw = document.createElement('div');
@@ -1415,26 +1430,188 @@ function swatchFor(def) {
   return sw;
 }
 
-function onInvSlotClick(slotIndex) {
-  if (pickedSlot === null) {
-    if (!inventory.slots[slotIndex]) return; // empty slot — nothing to pick up
-    pickedSlot = slotIndex;
-    renderInventory();
-    return;
+// --- Held-stack mechanics ---------------------------------------------------
+
+// Pick up from inventory slot i (half = right-click: take half the stack).
+// Remembers where the stack came from and whether that slot ended up empty —
+// used to decide true-swap vs cursor-swap when dropping onto a different item.
+function pickupFromSlot(i, half) {
+  const s = inventory.slots[i];
+  if (!s) return;
+  const take = half ? Math.ceil(s.count / 2) : s.count;
+  heldStack = { desc: { ...s.desc }, count: take };
+  s.count -= take;
+  heldOrigin = i;
+  heldOriginEmptied = s.count <= 0;
+  if (s.count <= 0) inventory.slots[i] = null;
+  afterSlotChange();
+}
+
+// Place / merge / swap the held stack into inventory slot i.
+function placeHeldIntoSlot(i) {
+  if (!heldStack) return;
+  const s = inventory.slots[i];
+  if (!s) {
+    inventory.slots[i] = heldStack;
+    heldStack = null;
+  } else if (sameDesc(s.desc, heldStack.desc)) {
+    const max = maxStack(s.desc);
+    const take = Math.min(heldStack.count, max - s.count);
+    s.count += take;
+    heldStack.count -= take;
+    if (heldStack.count <= 0) heldStack = null;
+  } else if (heldOrigin !== null && heldOriginEmptied && i !== heldOrigin) {
+    // True swap: the held stack came from a slot that is now empty (the whole
+    // stack was picked up), so drop it there and bring the target's stack to
+    // the cursor — the intuitive "swap two slots" drag & drop.
+    inventory.slots[heldOrigin] = s;
+    inventory.slots[i] = heldStack;
+    heldStack = s;
+  } else {
+    // Cursor swap: the origin slot still has contents (e.g. a split stack),
+    // so it keeps them and the target's stack goes to the cursor.
+    inventory.slots[i] = heldStack;
+    heldStack = s;
   }
-  if (pickedSlot === slotIndex) { // clicked the held slot again: put it down
-    pickedSlot = null;
-    renderInventory();
-    return;
+  heldOrigin = null;
+  heldOriginEmptied = false;
+  afterSlotChange();
+}
+
+// Right-click while holding: place a single item from the held stack.
+function placeOneHeldIntoSlot(i) {
+  if (!heldStack) return;
+  const s = inventory.slots[i];
+  if (!s) {
+    inventory.slots[i] = { desc: { ...heldStack.desc }, count: 1 };
+    heldStack.count -= 1;
+    if (heldStack.count <= 0) heldStack = null;
+    afterSlotChange();
+  } else if (sameDesc(s.desc, heldStack.desc) && s.count < maxStack(s.desc)) {
+    s.count += 1;
+    heldStack.count -= 1;
+    if (heldStack.count <= 0) heldStack = null;
+    afterSlotChange();
   }
-  // Swap the two slots' contents and persist the new arrangement.
-  if (inventory.swapSlots(pickedSlot, slotIndex)) {
-    audio.uiClick();
-    doSave(false);
-    renderHotbar(); // the survival hotbar follows the inventory's slot order
+}
+
+// Return the held stack to the inventory (on close / Esc) — never lose items.
+function returnHeldStack() {
+  if (!heldStack) return;
+  const placed = inventory.addDesc(heldStack.desc, heldStack.count);
+  if (placed < heldStack.count) {
+    showToast(`Inventory full — lost ${heldStack.count - placed}× ${descName(heldStack.desc)}`);
   }
-  pickedSlot = null;
+  heldStack = null;
+  heldOrigin = null;
+  heldOriginEmptied = false;
+}
+
+// Common follow-up for any slot change: sound, save, re-render.
+function afterSlotChange() {
+  audio.uiClick();
+  doSave(false);
+  renderHotbar(); // the survival hotbar follows the inventory's slot order
   renderInventory();
+}
+
+// --- Cursor ghost -------------------------------------------------------------
+
+// Render the floating "stack on the cursor" ghost (icon + count).
+function updateCursorGhost() {
+  if (!heldStack || !inventoryOpen) {
+    invCursorEl.style.display = 'none';
+    return;
+  }
+  invCursorEl.style.display = 'flex';
+  invCursorEl.style.left = lastMouseX + 'px';
+  invCursorEl.style.top = lastMouseY + 'px';
+  invCursorEl.innerHTML = '';
+  if (heldStack.desc.kind === 'block') {
+    invCursorEl.appendChild(swatchFor(getBlock(heldStack.desc.id)));
+  } else {
+    invCursorEl.insertAdjacentHTML('beforeend', itemIconSVG(heldStack.desc.key));
+  }
+  const c = document.createElement('div');
+  c.className = 'count';
+  c.textContent = String(heldStack.count);
+  invCursorEl.appendChild(c);
+}
+
+// The ghost follows the mouse while a stack is held.
+document.addEventListener('mousemove', (e) => {
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
+  if (heldStack && inventoryOpen) {
+    invCursorEl.style.left = e.clientX + 'px';
+    invCursorEl.style.top = e.clientY + 'px';
+  }
+});
+
+// --- Slot event wiring ---------------------------------------------------------
+
+// Left-press on an inventory slot: pick up if the cursor is empty.
+function onSlotMouseDown(i) {
+  const pickedUp = !heldStack && !!inventory.slots[i];
+  if (pickedUp) pickupFromSlot(i, false);
+  pressState = { originSlot: i, pickedUp };
+}
+
+// Left-release on an inventory slot: place the held stack — unless it was just
+// picked up on this same press (that's click-to-hold, not a drop).
+function onSlotMouseUp(i) {
+  if (!pressState) return;
+  if (heldStack && !(pressState.pickedUp && i === pressState.originSlot)) {
+    placeHeldIntoSlot(i);
+  }
+  pressState = null;
+}
+
+// Right-click on an inventory slot: split in half (empty cursor) or place one.
+function onSlotContextMenu(i) {
+  if (!heldStack && inventory.slots[i]) {
+    pickupFromSlot(i, true); // pick up half the stack
+  } else if (heldStack) {
+    placeOneHeldIntoSlot(i); // place a single item
+  }
+}
+
+// Release outside any slot: the stack stays on the cursor (Minecraft behavior).
+document.addEventListener('mouseup', () => { pressState = null; });
+
+// Right-click anywhere in the inventory menu must not open the browser menu.
+document.getElementById('inventory-menu').addEventListener('contextmenu', (e) => e.preventDefault());
+
+// Build one inventory-slot cell (slot index i) with icon, count and the
+// drag & drop / split wiring. Empty slots render as empty cells.
+function makeInventorySlotEl(i, isSelected = false) {
+  const s = inventory.slots[i];
+  const slot = document.createElement('div');
+  slot.className = 'inv-slot' + (isSelected ? ' hotbar-selected' : '');
+  if (s) {
+    let name;
+    if (s.desc.kind === 'block') {
+      const b = getBlock(s.desc.id);
+      name = b.name;
+      slot.appendChild(swatchFor(b));
+    } else {
+      name = getItem(s.desc.key).name;
+      slot.insertAdjacentHTML('beforeend', itemIconSVG(s.desc.key));
+    }
+    slot.title = `${name}: ${s.count}`;
+    const countEl = document.createElement('div');
+    countEl.className = 'count';
+    countEl.textContent = String(s.count);
+    slot.appendChild(countEl);
+  } else {
+    slot.title = 'Empty slot';
+  }
+  slot.addEventListener('mousedown', (e) => {
+    if (e.button === 0) { e.preventDefault(); onSlotMouseDown(i); }
+  });
+  slot.addEventListener('mouseup', (e) => { if (e.button === 0) onSlotMouseUp(i); });
+  slot.addEventListener('contextmenu', (e) => { e.preventDefault(); onSlotContextMenu(i); });
+  return slot;
 }
 
 // ---------------------------------------------------------------------------
@@ -1636,12 +1813,14 @@ function renderCrafting() {
 }
 
 // Creative E-menu (Piece K3): the full palette — every placeable block and
-// every item. Clicking one puts it into the currently selected hotbar slot
-// (the unified 9-slot hotbar is the same in both modes; this is the creative
-// "put it there" UI — full drag & drop lands in K2).
+// every item. Clicking one puts it into the currently selected hotbar slot.
+// The armor + hotbar slot rows are survival-only (Piece K2), so hide them.
 function renderCreativeInventory() {
   invSummaryEl.textContent = `Creative — hotbar slot ${selectedIndex + 1} selected`;
   invHintEl.textContent = 'Click any block or item to put it into your selected hotbar slot.';
+  invArmorSectionEl.style.display = 'none';
+  invHotbarSectionEl.style.display = 'none';
+  invGridSubtitleEl.textContent = 'Creative Palette';
   invGridEl.innerHTML = '';
   for (const ing of craftPickerIngredients()) {
     const slot = document.createElement('div');
@@ -1669,11 +1848,7 @@ function renderCreativeInventory() {
     });
     invGridEl.appendChild(slot);
   }
-  invItemsEl.innerHTML = '';
-  const note = document.createElement('div');
-  note.className = 'inv-empty';
-  note.textContent = 'Creative: everything lives in the palette above.';
-  invItemsEl.appendChild(note);
+  updateCursorGhost();
   renderCrafting();
 }
 
@@ -1682,74 +1857,40 @@ function renderInventory() {
   // Summary line: distinct types + total blocks collected.
   invSummaryEl.textContent = `${inventory.distinctTypes()} types · ${inventory.totalBlocks()} blocks`;
 
-  // Slot grid: one cell per block slot you own, in slot order — the blocks
-  // and items share the same 36-slot array now (Piece K1), so the E-menu
-  // lists block slots here and item slots below. Click a slot to pick it
-  // up, click another to swap their contents.
-  invGridEl.innerHTML = '';
-  let blockSlots = 0;
-  for (let i = 0; i < inventory.slots.length; i++) {
-    const s = inventory.slots[i];
-    if (!s || s.desc.kind !== 'block') continue;
-    blockSlots++;
-    const def = getBlock(s.desc.id);
+  // Survival shows the full slot layout (Piece K2): armor row (inert until
+  // K4), the 27-slot main grid, and the 9-slot hotbar row. Every slot is
+  // always visible — empty slots render as empty cells.
+  invArmorSectionEl.style.display = '';
+  invHotbarSectionEl.style.display = '';
+  invGridSubtitleEl.textContent = 'Inventory';
+
+  // Armor row: 4 inert slots — the armor system arrives in K4.
+  invArmorEl.innerHTML = '';
+  for (let a = 0; a < inventory.armor.length; a++) {
     const slot = document.createElement('div');
-    slot.className = 'inv-slot' + (pickedSlot === i ? ' picked' : '');
-    slot.title = `${def.name}: ${s.count}`;
-    const countEl = document.createElement('div');
-    countEl.className = 'count';
-    countEl.textContent = String(s.count); // plain number, Minecraft-style
-    slot.append(swatchFor(def), countEl);
-    slot.addEventListener('click', () => onInvSlotClick(i));
-    invGridEl.appendChild(slot);
+    slot.className = 'inv-slot armor-inert';
+    slot.title = 'Armor slot — the armor system arrives in K4';
+    invArmorEl.appendChild(slot);
   }
-  if (blockSlots === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'inv-empty';
-    empty.textContent = 'Nothing collected yet — mine some blocks!';
-    invGridEl.appendChild(empty);
+
+  // Main grid: slots 9–35 (27 cells), in slot order.
+  invGridEl.innerHTML = '';
+  for (let i = HOTBAR_SLOTS; i < inventory.slots.length; i++) {
+    invGridEl.appendChild(makeInventorySlotEl(i));
+  }
+
+  // Hotbar row: slots 0–8. The currently selected belt slot is highlighted.
+  invHotbarEl.innerHTML = '';
+  for (let i = 0; i < HOTBAR_SLOTS; i++) {
+    invHotbarEl.appendChild(makeInventorySlotEl(i, i === selectedIndex));
   }
 
   // Hint line: tells the player what a click will do right now.
-  const pickedStack = pickedSlot !== null ? inventory.slots[pickedSlot] : null;
-  invHintEl.textContent = pickedStack
-    ? `Picked up ${descName(pickedStack.desc)} — click another slot to swap, click it again (or Esc) to cancel`
-    : 'Click a slot to pick it up, then click another slot to swap their places.';
+  invHintEl.textContent = heldStack
+    ? `Holding ${heldStack.count}× ${descName(heldStack.desc)} — click a slot to place it, right-click to place one, Esc to put it back`
+    : 'Click a slot to pick up a stack, click another to place or swap. Drag & drop works too. Right-click splits a stack in half.';
 
-  // Items & Tools: every item slot you own. Tools are real items now (K3) —
-  // click one to swap it with the selected hotbar slot, so it can be held
-  // and mined with. (Full drag & drop lands in K2; this is the minimal bridge.)
-  invItemsEl.innerHTML = '';
-  let itemSlots = 0;
-  for (let i = 0; i < inventory.slots.length; i++) {
-    const s = inventory.slots[i];
-    if (!s || s.desc.kind !== 'item') continue;
-    itemSlots++;
-    const key = s.desc.key;
-    const def = getItem(key);
-    const slot = document.createElement('div');
-    slot.className = 'inv-slot';
-    slot.title = `${def.name}: ${s.count} — click to swap with hotbar slot ${selectedIndex + 1}`;
-    slot.insertAdjacentHTML('beforeend', itemIconSVG(key));
-    const countEl = document.createElement('div');
-    countEl.className = 'count';
-    countEl.textContent = String(s.count);
-    slot.appendChild(countEl);
-    slot.addEventListener('click', () => {
-      if (inventory.swapSlots(selectedIndex, i)) {
-        audio.uiClick();
-        renderHotbar();
-        renderInventory();
-      }
-    });
-    invItemsEl.appendChild(slot);
-  }
-  if (itemSlots === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'inv-empty';
-    empty.textContent = 'No items yet — craft some tools!';
-    invItemsEl.appendChild(empty);
-  }
+  updateCursorGhost();
 
   // The 3×3 crafting grid + output + hint (see renderCrafting above).
   renderCrafting();
@@ -1758,7 +1899,7 @@ function renderInventory() {
 function openInventory() {
   if (state !== 'playing') return;
   inventoryOpen = true;
-  pickedSlot = null; // never reopen with a slot "held"
+  pressState = null; // never reopen mid-press
   closeCraftPicker(); // never reopen with the ingredient picker open
   renderInventory();
   setState('paused');
@@ -1770,6 +1911,8 @@ function closeInventory() {
   if (!inventoryOpen) return;
   inventoryOpen = false;
   returnCraftGrid(); // nothing may be lost by closing the menu
+  returnHeldStack(); // the stack on the cursor goes back into the inventory
+  renderHotbar();    // a returned stack may have changed the belt
   closeCraftPicker();
   setState('playing');
   player.requestLock(); // best effort; no-drag mouse look works without it
@@ -1787,7 +1930,7 @@ craftOutputEl.addEventListener('click', () => {
 // Tidy button: sort the slot grid alphabetically by block name.
 document.getElementById('btn-inv-sort').addEventListener('click', () => {
   inventory.sortByName();
-  pickedSlot = null;
+  pressState = null;
   audio.uiClick();
   doSave(false); // persist the new arrangement
   renderHotbar(); // the survival hotbar follows the inventory's slot order
@@ -1883,7 +2026,7 @@ function respawn() {
 document.getElementById('btn-respawn').addEventListener('click', respawn);
 
 // Esc pauses / resumes. While a settings/help panel is open it closes that
-// panel first, and while the inventory is open it cancels a slot pick-up
+// panel first, and while the inventory is open it puts a held stack back
 // first, then closes the inventory. (While the chat input is open it
 // swallows Esc itself.)
 window.addEventListener('keydown', (e) => {
@@ -1892,7 +2035,7 @@ window.addEventListener('keydown', (e) => {
   else if (state === 'paused') {
     if (inventoryOpen) {
       if (craftPickerCell !== null) closeCraftPicker(); // cancel ingredient picking
-      else if (pickedSlot !== null) { pickedSlot = null; renderInventory(); } // cancel pick-up
+      else if (heldStack !== null) { returnHeldStack(); renderHotbar(); renderInventory(); } // put the held stack back
       else closeInventory();
     } else resumeGame();
   }

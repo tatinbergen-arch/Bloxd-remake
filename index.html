@@ -152,10 +152,16 @@
         <span id="inv-hint" class="inv-hint"></span>
         <button id="btn-inv-sort" class="craft-btn" title="Sort slots alphabetically by block name">Sort</button>
       </div>
-      <h3 class="inv-subtitle">Blocks</h3>
+      <div id="inv-armor-section">
+        <h3 class="inv-subtitle">Armor</h3>
+        <div id="inv-armor" class="inv-armor-row"></div>
+      </div>
+      <h3 class="inv-subtitle" id="inv-grid-subtitle">Inventory</h3>
       <div id="inv-grid" class="inv-grid"></div>
-      <h3 class="inv-subtitle">Items &amp; Tools</h3>
-      <div id="inv-items" class="inv-grid"></div>
+      <div id="inv-hotbar-section">
+        <h3 class="inv-subtitle">Hotbar</h3>
+        <div id="inv-hotbar" class="inv-grid inv-hotbar-row"></div>
+      </div>
       <h3 class="inv-subtitle">Crafting</h3>
       <div class="craft-area">
         <div id="craft-grid" class="craft-grid"></div>
@@ -167,6 +173,10 @@
       <button id="btn-inv-close" class="menu-btn primary">Close (E)</button>
     </div>
   </div>
+
+  <!-- Cursor-held stack ghost (Piece K2): follows the mouse while a slot's
+       stack is "held". Position:fixed at body level so it is never clipped. -->
+  <div id="inv-cursor-stack"></div>
 
   <!-- Death screen -->
   <div id="death-screen" class="overlay">
