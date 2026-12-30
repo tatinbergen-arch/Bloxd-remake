@@ -18,9 +18,9 @@ import { settings, loadSettings, saveSettings } from './settings.js';
 import { Network } from './network.js';
 import { AudioEngine } from './audio.js';
 import { Physics } from './physics.js';
-import { Inventory, isCollectible, descName } from './inventory.js';
+import { Inventory, isCollectible, descName, maxStack } from './inventory.js';
 import { matchRecipe } from './recipes.js';
-import { getItem, isToolKey, TOOL_KEYS, TIERS, ITEMS, itemIconSVG, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
+import { getItem, TIERS, ITEMS, itemIconSVG, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
 import { MobManager } from './mobs.js';
 // J3: Post-processing for bloom effect.
@@ -306,11 +306,10 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get mobs() { return mobManager; },
   get diorama() { return diorama; },
   selectSlot,
-  get selectedTool() { return selectedToolKey; },
+  get selectedIndex() { return selectedIndex; },
   get activeTool() { return activeTool(); },
-  selectTool,
-  addItem: (key, n) => { inventory.itemAdd(key, n || 1); renderToolBelt(); },
-  removeItem: (key, n) => { inventory.itemRemove(key, n || 1); renderToolBelt(); },
+  addItem: (key, n) => { inventory.itemAdd(key, n || 1); renderHotbar(); },
+  removeItem: (key, n) => { inventory.itemRemove(key, n || 1); renderHotbar(); },
   // Crafting-grid test hooks (Piece G2): inspect/place/clear cells, craft.
   get craftGrid() { return craftGrid.map((c) => (c ? { ...c } : null)); },
   placeCraft: (i, desc) => { craftGrid[i] = { ...desc }; renderInventory(); },
@@ -398,134 +397,94 @@ const hotbarEl = document.getElementById('hotbar');
 const blockNameEl = document.getElementById('blockname');
 let blockNameTimeout = null;
 
-// The blocks the hotbar shows. Creative: the full palette (unlimited).
-// Survival: ONLY the blocks you actually own, in your inventory's slot
-// order — Minecraft-style. Empty slots stay empty until you mine/craft more.
-function hotbarEntries() {
-  if (gameMode === 'creative') return placeableBlocks;
-  return inventory.ownedBlockIds();
+// The hotbar is the first 9 inventory slots (Piece K3) — blocks and tools
+// share it, Minecraft-style. Selecting a slot = holding what's in it: a
+// block places, a tool mines, an empty slot = bare hands. Both game modes
+// use the same 9 slots; creative fills them from its E-menu palette.
+function selectedSlot() {
+  return inventory.slots[selectedIndex] || null;
 }
 
+// The block the selected hotbar slot would place — AIR if the slot holds a
+// tool, a material, or nothing (nothing to place).
 function selectedBlockId() {
-  const entries = hotbarEntries();
-  if (entries.length === 0) return AIR; // survival, nothing owned yet
-  return entries[Math.min(selectedIndex, entries.length - 1)];
+  const s = selectedSlot();
+  if (!s || s.desc.kind !== 'block') return AIR;
+  return s.desc.id;
 }
 
-const HOTBAR_SLOTS = placeableBlocks.length; // 16, fixed size
+const HOTBAR_SLOTS = 9; // inventory slots 0-8 (mirrors inventory.js)
 
 function renderHotbar() {
-  const entries = hotbarEntries();
-  // The owned list can shrink (placing your last block) — keep selection valid.
-  if (selectedIndex >= entries.length) selectedIndex = Math.max(0, entries.length - 1);
   hotbarEl.innerHTML = '';
   for (let i = 0; i < HOTBAR_SLOTS; i++) {
-    const id = i < entries.length ? entries[i] : null;
+    const s = inventory.slots[i];
     const slot = document.createElement('div');
-    slot.className = 'slot' + (id === null ? ' empty' : '') + (i === selectedIndex ? ' selected' : '');
+    slot.className = 'slot' + (s ? '' : ' empty') + (i === selectedIndex ? ' selected' : '');
     const num = document.createElement('span');
     num.className = 'num';
-    num.textContent = i + 1;
+    num.textContent = String(i + 1);
     slot.appendChild(num);
-    if (id !== null) {
-      const b = getBlock(id);
-      slot.title = b.name;
-      const swatch = document.createElement('span');
-      swatch.className = 'swatch';
-      swatch.style.background = '#' + b.color.toString(16).padStart(6, '0');
+    if (s) {
+      if (s.desc.kind === 'block') {
+        const b = getBlock(s.desc.id);
+        slot.title = b.name;
+        const swatch = document.createElement('span');
+        swatch.className = 'swatch';
+        swatch.style.background = '#' + b.color.toString(16).padStart(6, '0');
+        slot.appendChild(swatch);
+      } else {
+        // Tools & materials render with their item icon.
+        slot.title = getItem(s.desc.key).name;
+        slot.insertAdjacentHTML('beforeend', itemIconSVG(s.desc.key));
+      }
       const count = document.createElement('span');
       count.className = 'count'; // plain number (survival) / ∞ (creative)
-      count.textContent = gameMode === 'creative' ? '∞' : String(inventory.get(id));
-      slot.appendChild(swatch);
+      count.textContent = gameMode === 'creative' ? '∞' : String(s.count);
       slot.appendChild(count);
-      slot.addEventListener('click', () => selectSlot(i));
     }
+    slot.addEventListener('click', () => selectSlot(i));
     hotbarEl.appendChild(slot);
   }
 }
 
 function showBlockName() {
-  const id = selectedBlockId();
-  if (id === AIR) { // survival with an empty hotbar: nothing to name
+  const s = selectedSlot();
+  const name = s
+    ? (s.desc.kind === 'block' ? getBlock(s.desc.id).name : getItem(s.desc.key).name)
+    : null;
+  if (!name) { // empty slot (bare hands): nothing to name
     blockNameEl.style.opacity = 0;
     return;
   }
-  blockNameEl.textContent = getBlock(id).name;
+  blockNameEl.textContent = name;
   blockNameEl.style.opacity = 1;
   clearTimeout(blockNameTimeout);
   blockNameTimeout = setTimeout(() => { blockNameEl.style.opacity = 0; }, 1200);
 }
 
 function selectSlot(i) {
-  const entries = hotbarEntries();
-  if (entries.length === 0) return; // nothing owned — nothing to select
-  selectedIndex = ((i % entries.length) + entries.length) % entries.length;
+  selectedIndex = ((i % HOTBAR_SLOTS) + HOTBAR_SLOTS) % HOTBAR_SLOTS;
   renderHotbar();
   showBlockName();
 }
 
 // ---------------------------------------------------------------------------
-// Tool belt (Piece G): manual tool selection. Tools are picked here (click)
-// or cycled with Q — the selected tool is what mining uses (speed + which
-// ores you can break). Tools are permanent (no durability). Creative owns
-// every tool, so its belt always shows the full set.
+// Active tool (Piece K3): tools are real inventory items — the tool mining
+// uses is whatever sits in the selected hotbar slot. No belt, no Q cycling:
+// select the slot (1-9 / wheel / click) and that's what you hold.
 // ---------------------------------------------------------------------------
-const toolBeltEl = document.getElementById('tool-belt');
-let selectedToolKey = null; // tool key selected for mining; null = bare hands
 
-// Tools the belt shows: creative = all 9; survival = owned ones (count > 0).
-function toolBeltEntries() {
-  if (gameMode === 'creative') return TOOL_KEYS;
-  return TOOL_KEYS.filter((k) => inventory.itemGet(k) > 0);
-}
-
-// The tool mining actually uses right now: the selected one, if it's a real
-// tool the player owns (creative: always). null = bare hands.
+// The tool mining actually uses right now: the item in the selected hotbar
+// slot, if it's a tool. null = bare hands (a block, a material, or nothing).
 function activeTool() {
-  if (!selectedToolKey) return null;
-  const def = getItem(selectedToolKey);
+  const s = selectedSlot();
+  if (!s || s.desc.kind !== 'item') return null;
+  const def = getItem(s.desc.key);
   if (!def || def.kind !== 'tool') return null;
   if (gameMode === 'creative') return def;
-  return inventory.itemGet(selectedToolKey) > 0 ? def : null;
+  return s.count > 0 ? def : null;
 }
-
-function renderToolBelt() {
-  const entries = toolBeltEntries();
-  // The selection must stay valid (e.g. after a world switch).
-  if (selectedToolKey && !entries.includes(selectedToolKey)) selectedToolKey = null;
-  toolBeltEl.innerHTML = '';
-  toolBeltEl.classList.toggle('has-tools', entries.length > 0);
-  for (const key of entries) {
-    const def = getItem(key);
-    const slot = document.createElement('div');
-    slot.className = 'tool-slot' + (selectedToolKey === key ? ' selected' : '');
-    slot.title = `${def.name} — ${TIERS[def.tier]} tier${gameMode === 'creative' ? '' : ` (×${inventory.itemGet(key)})`}`;
-    slot.innerHTML = itemIconSVG(key);
-    const count = document.createElement('span');
-    count.className = 'count';
-    count.textContent = gameMode === 'creative' ? '∞' : String(inventory.itemGet(key));
-    slot.appendChild(count);
-    slot.addEventListener('click', () => selectTool(selectedToolKey === key ? null : key));
-    toolBeltEl.appendChild(slot);
-  }
-  // Active-tool label so the player always knows what mining will use.
-  const label = document.createElement('span');
-  label.id = 'tool-name';
-  const at = activeTool();
-  label.textContent = at ? `${at.name}` : 'Hands';
-  toolBeltEl.appendChild(label);
-}
-
-function selectTool(key) {
-  selectedToolKey = key;
-  renderToolBelt();
-}
-
-// (The tool belt's first render happens further down, once the inventory has
-// been restored from the save — it needs the owned-tool counts.)
-
-// (The hotbar's first render happens further down, once the inventory and
-// its slot order have been restored from the save — the count badges need it.)
 
 // ---------------------------------------------------------------------------
 // Restore a previous save (if any): block edits + player state.
@@ -549,7 +508,7 @@ if (save && save.seed === world.seed) {
     }
   }
   if (Number.isInteger(save.selectedIndex) &&
-      save.selectedIndex >= 0 && save.selectedIndex < placeableBlocks.length) {
+      save.selectedIndex >= 0 && save.selectedIndex < HOTBAR_SLOTS) {
     selectedIndex = save.selectedIndex; // hotbar renders below, after inventory restore
   }
 }
@@ -565,19 +524,13 @@ if (save && save.seed === world.seed) {
   inventory.slots = restored.slots;
   inventory.armor = restored.armor;
 }
-// The selected tool (Piece G belt — removed in K3). Saves from before tools
-// existed simply have none — everything stays empty / hands.
-if (save && save.seed === world.seed && save.selTool && isToolKey(save.selTool)) {
-  if (gameMode === 'creative' || inventory.itemGet(save.selTool) > 0) {
-    selectedToolKey = save.selTool;
-  }
-}
+// (The tool belt is gone in K3 — tools are hotbar items now, so there is no
+// selTool to restore. Old saves that carry the field simply ignore it.)
 
-// First hotbar + tool-belt render — now that counts, slot order and owned
-// tools are restored, the badges and belt show the right state immediately.
+// First hotbar render — now that the slots are restored from the save, the
+// icons and count badges show the right state immediately.
 renderHotbar();
 showBlockName();
-renderToolBelt();
 
 // ---------------------------------------------------------------------------
 // Health & survival: hit points, drowning, fall damage, slow regen.
@@ -834,24 +787,8 @@ window.addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
   if (state !== 'playing') return;
   const n = parseInt(e.key, 10);
-  if (Number.isNaN(n)) return;
-  const idx = n === 0 ? 9 : n - 1; // keys 1-9 then 0 for the 10th slot
-  // Only select a slot that holds a block — the survival hotbar is dynamic,
-  // and pressing a number for an empty slot does nothing (like Minecraft).
-  if (idx >= 0 && idx < hotbarEntries().length) selectSlot(idx);
-});
-
-// Q cycles the selected tool: hands → tool 1 → tool 2 → … → hands.
-document.addEventListener('keydown', (e) => {
-  if (e.key.toLowerCase() !== 'q' || e.ctrlKey || e.metaKey) return;
-  if (state !== 'playing') return;
-  if (document.activeElement === chatInput) return;
-  const entries = toolBeltEntries();
-  if (entries.length === 0) return; // no tools — nothing to cycle
-  const cur = selectedToolKey ? entries.indexOf(selectedToolKey) : -1;
-  const next = cur + 1;
-  selectedToolKey = next >= entries.length ? null : entries[next]; // wrap to hands
-  renderToolBelt();
+  if (Number.isNaN(n) || n < 1 || n > 9) return; // keys 1-9 select hotbar slots 1-9
+  selectSlot(n - 1);
 });
 
 canvas.addEventListener('wheel', (e) => {
@@ -1086,7 +1023,7 @@ function doSave(manual = false) {
   // saving would orphan a save key a future world could inherit.
   if (!worldsIndex.worlds.some((w) => w.id === activeWorld.id)) return;
   try {
-    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id, selectedToolKey);
+    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id);
     activeWorld.lastPlayed = Date.now();
     saveWorldsIndex(worldsIndex);
     if (manual) showToast('Game saved');
@@ -1651,8 +1588,7 @@ function doCraft() {
   craftGrid.fill(null);
   audio.uiClick();
   showToast(`Crafted ${out.count}× ${ingredientName(out)}`);
-  renderHotbar();   // inputs consumed / output added
-  renderToolBelt(); // a crafted tool appears on the belt
+  renderHotbar();   // inputs consumed / output added (a crafted tool lands in a slot)
   renderInventory();
 }
 
@@ -1699,7 +1635,50 @@ function renderCrafting() {
   renderCraftPicker();
 }
 
+// Creative E-menu (Piece K3): the full palette — every placeable block and
+// every item. Clicking one puts it into the currently selected hotbar slot
+// (the unified 9-slot hotbar is the same in both modes; this is the creative
+// "put it there" UI — full drag & drop lands in K2).
+function renderCreativeInventory() {
+  invSummaryEl.textContent = `Creative — hotbar slot ${selectedIndex + 1} selected`;
+  invHintEl.textContent = 'Click any block or item to put it into your selected hotbar slot.';
+  invGridEl.innerHTML = '';
+  for (const ing of craftPickerIngredients()) {
+    const slot = document.createElement('div');
+    slot.className = 'inv-slot';
+    let name;
+    if (ing.kind === 'block') {
+      const def = getBlock(ing.id);
+      name = def.name;
+      slot.appendChild(swatchFor(def));
+    } else {
+      name = getItem(ing.key).name;
+      slot.insertAdjacentHTML('beforeend', itemIconSVG(ing.key));
+    }
+    slot.title = `${name} — put in hotbar slot ${selectedIndex + 1}`;
+    const countEl = document.createElement('div');
+    countEl.className = 'count';
+    countEl.textContent = '∞';
+    slot.appendChild(countEl);
+    slot.addEventListener('click', () => {
+      const desc = { ...ing };
+      inventory.slots[selectedIndex] = { desc, count: maxStack(desc) };
+      audio.uiClick();
+      renderHotbar();
+      renderInventory();
+    });
+    invGridEl.appendChild(slot);
+  }
+  invItemsEl.innerHTML = '';
+  const note = document.createElement('div');
+  note.className = 'inv-empty';
+  note.textContent = 'Creative: everything lives in the palette above.';
+  invItemsEl.appendChild(note);
+  renderCrafting();
+}
+
 function renderInventory() {
+  if (gameMode === 'creative') { renderCreativeInventory(); return; }
   // Summary line: distinct types + total blocks collected.
   invSummaryEl.textContent = `${inventory.distinctTypes()} types · ${inventory.totalBlocks()} blocks`;
 
@@ -1737,8 +1716,9 @@ function renderInventory() {
     ? `Picked up ${descName(pickedStack.desc)} — click another slot to swap, click it again (or Esc) to cancel`
     : 'Click a slot to pick it up, then click another slot to swap their places.';
 
-  // Items & Tools: every item slot you own (Piece G tools + materials). Tools
-  // can be selected right here — same as clicking them on the tool belt.
+  // Items & Tools: every item slot you own. Tools are real items now (K3) —
+  // click one to swap it with the selected hotbar slot, so it can be held
+  // and mined with. (Full drag & drop lands in K2; this is the minimal bridge.)
   invItemsEl.innerHTML = '';
   let itemSlots = 0;
   for (let i = 0; i < inventory.slots.length; i++) {
@@ -1747,22 +1727,21 @@ function renderInventory() {
     itemSlots++;
     const key = s.desc.key;
     const def = getItem(key);
-    const isTool = isToolKey(key);
     const slot = document.createElement('div');
-    slot.className = 'inv-slot' + (isTool && selectedToolKey === key ? ' picked' : '');
-    slot.title = `${def.name}: ${s.count}` + (isTool ? ' — click to select for mining' : '');
+    slot.className = 'inv-slot';
+    slot.title = `${def.name}: ${s.count} — click to swap with hotbar slot ${selectedIndex + 1}`;
     slot.insertAdjacentHTML('beforeend', itemIconSVG(key));
     const countEl = document.createElement('div');
     countEl.className = 'count';
     countEl.textContent = String(s.count);
     slot.appendChild(countEl);
-    if (isTool) {
-      slot.addEventListener('click', () => {
-        selectTool(selectedToolKey === key ? null : key);
+    slot.addEventListener('click', () => {
+      if (inventory.swapSlots(selectedIndex, i)) {
         audio.uiClick();
+        renderHotbar();
         renderInventory();
-      });
-    }
+      }
+    });
     invItemsEl.appendChild(slot);
   }
   if (itemSlots === 0) {

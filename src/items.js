@@ -38,7 +38,8 @@ export const ITEMS = {
   iron_shovel:   { key: 'iron_shovel',   name: 'Iron Shovel',    kind: 'tool', type: 'shovel', tier: 3, color: TIER_COLORS[3] },
 };
 
-// Every tool key, in registry order (this is the tool-belt order).
+// Every tool key, in registry order. (The tool belt is gone — tools are real
+// hotbar items now, Piece K3 — but this registry list is still handy.)
 export const TOOL_KEYS = Object.keys(ITEMS).filter((k) => ITEMS[k].kind === 'tool');
 
 export function getItem(key) {

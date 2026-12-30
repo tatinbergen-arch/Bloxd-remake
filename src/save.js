@@ -16,7 +16,7 @@ import { Inventory } from './inventory.js';
 // versions are still rejected so terrain and saved edits stay compatible.
 const SAVE_VERSION = 3;
 
-export function saveGame(world, player, selectedIndex, inventory, health, worldId, selTool) {
+export function saveGame(world, player, selectedIndex, inventory, health, worldId) {
   const invData = inventory ? inventory.serialize() : { slots: [], armor: [] };
   const data = {
     version: SAVE_VERSION,
@@ -33,11 +33,9 @@ export function saveGame(world, player, selectedIndex, inventory, health, worldI
     selectedIndex,
     // Slot-based inventory (Piece K1): each non-null slot is [index, desc,
     // count]. `armor` is reserved for the armor system (K4) — empty for now.
+    // Tools are real hotbar items (K3) — there is no separate selTool field.
     slots: invData.slots,
     armor: invData.armor,
-    // The tool selected on the belt (Piece G). Kept through K1 (the belt
-    // still exists); K3 removes the belt and this field.
-    selTool: selTool || null,
     health: health ? health.serialize() : null,
   };
   localStorage.setItem(worldSaveKey(worldId), JSON.stringify(data));
@@ -64,7 +62,7 @@ export function loadSave(worldId) {
 
 // v2 (count model: `inventory` + `invOrder` + `invItems`) → v3 (slot model).
 // Rebuild the inventory into slots and drop the v2-only fields. selTool is
-// kept (the tool belt still exists in K1).
+// dropped too (K3 removed the tool belt — tools are hotbar items now).
 function migrateV2ToV3(data) {
   const inv = Inventory.migrateFromV2(data.inventory, data.invOrder, data.invItems);
   const pack = inv.serialize();
