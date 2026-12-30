@@ -1,23 +1,31 @@
 # Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-30 (K-track COMPLETE: K1 slot model `421182c`, K3 tools
-as real items `efa9589`, K2 full slot UI `f02022d`, K4 armor system
-`f2aefb2` — all verified + committed + pushed + live; server.js security
-hardening complete `f1f2b18`; repo on GitHub, Render service live).
+Last updated: 2026-12-30 (L-track COMPLETE: L1 chest block + storage data
+layer `9415cb7`, L2 chest storage UI `3fa7245` - both verified + committed +
+pushed + live; K-track COMPLETE: K1 `421182c`, K3 `efa9589`, K2 `f02022d`,
+K4 `f2aefb2`; server.js security hardening `f1f2b18`; repo on GitHub,
+Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: K-TRACK COMPLETE (K1–K4). Code is committed, pushed,
-> and LIVE. The inventory is a real slot-based system (36 slots: 9 hotbar +
-> 27 main, save v3 with v2 migration) with a full Minecraft-style E-menu:
-> visible empty slots, drag & drop, right-click split, merge/swap, cursor-held
-> stack ghost, Esc returns held items. Tools are REAL hotbar items (9 tools:
-> wood/stone/iron × pickaxe/axe/shovel — the tool belt and Q-cycling are
-> GONE). **The armor system is live**: 12 armor pieces (3 tiers × helmet /
-> chestplate / leggings / boots), Minecraft-shaped recipes, typed equip slots
-> in the E-menu, damage reduction (points × 5%, capped 80%), and a HUD armor
-> badge above the hearts. Everything else through **Piece J4 + security** is
+> ## ✅ CURRENT STATE: L-TRACK COMPLETE (L1–L2). Code is committed, pushed,
+> and LIVE. **Chests are live**: CHEST block (id 18, craft = 8 planks ring),
+> right-click opens a Minecraft-style storage screen (chest slots on top,
+> full inventory below, same click/drag cursor model), single chests hold
+> 27 slots, two adjacent chests auto-merge into a 54-slot "Double Chest"
+> view (each chest keeps its own 27-slot store — the merge is view-only),
+> contents persist in the save v3 `chests` pack, breaking a chest drops its
+> contents into the inventory (overflow lost + toast). The inventory is a
+> real slot-based system (36 slots: 9 hotbar + 27 main, save v3 with v2
+> migration) with a full Minecraft-style E-menu: visible empty slots, drag &
+> drop, right-click split, merge/swap, cursor-held stack ghost, Esc returns
+> held items. Tools are REAL hotbar items (9 tools: wood/stone/iron ×
+> pickaxe/axe/shovel — the tool belt and Q-cycling are GONE). **The armor
+> system is live**: 12 armor pieces (3 tiers × helmet / chestplate /
+> leggings / boots), Minecraft-shaped recipes, typed equip slots in the
+> E-menu, damage reduction (points × 5%, capped 80%), and a HUD armor badge
+> above the hearts. Everything else through **Piece J4 + security** is
 > DONE, VERIFIED, PUSHED and LIVE. **The game is NOT finished — keep
 > building; next task: await user direction (backlog in section 7).**
 
@@ -94,7 +102,7 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
    source+level flood, only when disturbed via the `onBlockChanged` hook.
 8. Inventory/crafting: creative-style unlimited placing; mining COLLECTS
    blocks; counts persist with save (cap 999,999). Shaped 3×3 crafting grid
-   with 14 recipes (Piece G — see below). `closeInventory()` saves immediately.
+   with 27 recipes (Piece G + K4 armor + L1 chest — see below). `closeInventory()` saves immediately. **Chests (L-track):** CHEST block id 18, RMB opens a storage screen, single 27 / double 54 slots, contents in the save v3 `chests` pack.
 9. Health: hp 0–20 (10 hearts), breath 12s, drown 2 HP/s, regen +1 HP/4s,
    fall damage `floor(distance − 3)` negated in water, death overlay +
    respawn at (0.5, 0.5). Health persisted. `health.invulnerable` flag gates
@@ -548,7 +556,8 @@ tool belt is REMOVED; selecting the hotbar slot holding a tool is what mining
 uses.
 
 **STATUS (Dec 30): K-TRACK COMPLETE — K1 `421182c`, K3 `efa9589`, K2
-`f02022d`, K4 `f2aefb2`, all pushed & live.**
+`f02022d`, K4 `f2aefb2`, all pushed & live. L-track (chests) COMPLETE —
+L1 `9415cb7`, L2 `3fa7245`, all pushed & live.**
 
 **Piece breakdown (small, testable pieces; verify each in the in-app
 browser before the next):**
@@ -609,6 +618,46 @@ browser before the next):**
   the 4 equipped pieces (dim silhouette when empty), hidden when bare.
   Armor persists via the save v3 `armor` pack (already in place since K1).
 
+**L-track — chests & storage** (user decisions, Dec 30). Scope answers via
+the question tool: **chests only** (no barrels/shulker boxes), **Minecraft-
+style screen** (chest slots on top, full inventory below, same click/drag
+cursor model), **both single + double** (two adjacent chests auto-merge into
+a 54-slot view).
+- **L1 — chest block + storage data layer** — **DONE (commit `9415cb7`)**:
+  CHEST = block id 18 (`src/blocks.js`, texture tiles chest_side=19 /
+  chest_top=20 in `src/textures.js`); recipe = 8 planks in a ring
+  (`src/recipes.js`, 27 recipes now); `placeableBlocks` includes it. New
+  `src/chests.js`: `ChestStore` (27 slots per chest), keyed `"x,y,z"`;
+  `resolveChestStores(store, world, x, y, z)` — deterministic mutual
+  first-scan in order [+X, −X, +Z, −Z], merges only if
+  `partner(partner(X)) === X`; `makeChestView(stores)` — live
+  `get`/`set`/`length` container over 1 or 2 stores. Persistence: optional
+  `chests` pack in save v3 (additive, no version bump — saves without it
+  load fine). Breaking a chest drops its contents into the inventory
+  (overflow lost + toast). RMB on a chest block opens it (L2).
+- **L2 — chest storage UI** — **DONE (commit `3fa7245`)**: slot mechanics
+  refactored **container-generic** — a container is anything with
+  `get(i)`/`set(i,v)`/`length`; `playerContainer` wraps `inventory.slots`,
+  an open chest is a `makeChestView` view; `heldOrigin` = `{container, i}`
+  so true-swap works across containers (inventory ↔ chest). `#chest-menu`
+  overlay (`index.html` + `.chest-panel` CSS, reuses `.inv-grid`/`.inv-slot`
+  styles): chest grid on top (27 or 54 slots), player inventory below (main
+  9–35 then hotbar 0–8, selected belt slot highlighted), NO armor row in
+  the chest UI. `openChest(x,y,z)` guards `state==='playing'` + block is
+  CHEST, freezes the player, exits pointer lock; `closeChest()` returns the
+  held stack, re-renders the hotbar, resumes, and `doSave(false)`s
+  immediately. RMB on a chest ALWAYS opens it (never places a block into
+  it). Esc is two-stage (held stack returns first, then close); E also
+  closes the chest. `afterSlotChange` renders the chest UI when
+  `chestOpen`, else the inventory. Verified Dec 30: RMB opens (27 slots /
+  36 inv slots), Stone×20 inv→chest and back, right-click split (32→16+16,
+  place-one), cross-container true swap (chest Grass×15 ↔ inv Stone×20),
+  double chest (54 slots, "Double Chest" subtitle, partner-region writes
+  land in the partner's OWN store), save pack + reload restore, Esc/E
+  close, inventory regression clean, console clean (only the 2 pre-existing
+  404s). Test artifacts fully restored (58 mods, empty chest store,
+  faithful inventory/HP/breath/position).
+
 **Open decision points — RESOLVED (Dec 30):**
 - Creative mode: user chose the **unified 9-slot hotbar** (same as survival;
   E-menu palette click-to-equip into the selected slot). NOT the palette +
@@ -619,22 +668,29 @@ browser before the next):**
 - Overflow (inventory full while mining): item is lost with a toast
   (`addDesc` returns how many placed) — implemented in K1.
 
-**Key touchpoints (post-K4, Dec 30):** `src/inventory.js` (model: `slots`
+**Key touchpoints (post-L2, Dec 30):** `src/inventory.js` (model: `slots`
 array of 36 = 9 hotbar + 27 main + `armor` (4); slot = `null` or
 `{desc, count}`; `addDesc`, `maxStack` (armor→1), `swapSlots`,
-`armorPointsTotal`, `HOTBAR_SLOTS`, `migrateFromV2`); `src/save.js`
-(SAVE_VERSION 3, fields `slots` + `armor` packs, `selectedIndex`; `selTool`
-GONE); `src/main.js` (hotbar renders slots 0–8, `activeTool`/`miningSpeed`/
-`selectedBlockId` read the selected slot's desc, `selectSlot`,
-`renderInventory`, armor handlers `onArmorMouseDown/Up/ContextMenu` +
-`makeArmorSlotEl` + `updateArmorReduction` + `renderArmorBadge`, `__game`
-hooks incl. `selectedIndex` + `heldStack`); `src/items.js` (`itemIconSVG`,
-`armorIconSVG`, `ARMOR_SLOT_TYPES`, `ARMOR_SLOT_NAMES`, `isArmorKey`,
-TOOL_KEYS, 12 armor items); `src/recipes.js` (output descriptors, 26 recipes
-incl. 12 armor); `src/health.js` (`armorReduction` derived state applied in
-`damage()`); `index.html`/`styles.css` (`#hotbar`, `#inv-grid`, `#inv-armor`,
-`#armor-row`, `.slot`, `.slot svg`, `.armor-icon` — `#tool-belt` and
-`.tool-slot` REMOVED).
+`armorPointsTotal`, `HOTBAR_SLOTS`, `migrateFromV2`); `src/chests.js`
+(`ChestStore`, `resolveChestStores`, `makeChestView`, `chestKey`,
+`CHEST_SLOTS=27`); `src/save.js` (SAVE_VERSION 3, fields `slots` + `armor`
++ optional `chests` packs, `selectedIndex`; `selTool` GONE); `src/main.js`
+(hotbar renders slots 0–8, `activeTool`/`miningSpeed`/`selectedBlockId`
+read the selected slot's desc, `selectSlot`, `renderInventory`, armor
+handlers `onArmorMouseDown/Up/ContextMenu` + `makeArmorSlotEl` +
+`updateArmorReduction` + `renderArmorBadge`, container-generic slot
+mechanics `playerContainer`/`makeSlotEl(container, i, isSelected)`/
+`pickupFromSlot`/`placeHeldIntoSlot`/`placeOneHeldIntoSlot`/
+`afterSlotChange`, chest screen `renderChestUI`/`openChest`/`closeChest`
++ `chestOpen`/`chestView`/`chestDouble`, `__game` hooks incl.
+`selectedIndex` + `heldStack` + `chestOpen`/`openChest`/`closeChest`);
+`src/items.js` (`itemIconSVG`, `armorIconSVG`, `ARMOR_SLOT_TYPES`,
+`ARMOR_SLOT_NAMES`, `isArmorKey`, TOOL_KEYS, 12 armor items);
+`src/recipes.js` (output descriptors, 27 recipes incl. 12 armor + chest);
+`src/health.js` (`armorReduction` derived state applied in `damage()`);
+`index.html`/`styles.css` (`#hotbar`, `#inv-grid`, `#inv-armor`, `#armor-row`,
+`#chest-menu` + `.chest-panel`, `.slot`, `.slot svg`, `.armor-icon` —
+`#tool-belt` and `.tool-slot` REMOVED).
 
 **~~QUEUED TASK: server.js security hardening~~ — DONE (Dec 30, commit
 `f1f2b18`).** Allowlist + security headers implemented in server.js; verified
@@ -856,7 +912,8 @@ The assistant verifies programmatically in the **in-app browser** via
 ## 7. Feature backlog (offered, not chosen)
 
 - Hostile night mobs (assistant's earlier recommendation)
-- Chests & storage
+- ~~Chests & storage~~ - DONE (L-track: L1 `9415cb7` block + data layer,
+  L2 `3fa7245` storage UI; single + double chests, save v3 `chests` pack)
 - ~~Tool tiers / mining progression~~ — DONE (Piece G)
 - ~~Mob makeover~~ — DONE (Piece H: face fix, fur, ears/tail, blink/look-at)
 - ~~Auto step-up + streak mining~~ — DONE (Piece I, user request Dec 29)
@@ -927,11 +984,16 @@ src/audio.js        AudioEngine — all sounds procedural (gun sounds dormant)
 src/effects.js      break cracks + particles
 src/settings.js     persisted settings (sensitivity, FOV, volume)
 src/worlds.js       world registry (multi-world, seeds, modes, migration)
-src/save.js         save serialization (per-world keys)
-src/inventory.js    Inventory (counts + slot-order + items map) + isCollectible
-src/items.js        item registry (materials + 9 tools, tiers, SVG icons,
-                    block→tool-category + min-tier maps) — Piece G
-src/recipes.js      14 shaped crafting recipes + offset-tolerant matchRecipe — Piece G
+src/save.js         save serialization (per-world keys; slots + armor +
+                    optional chests packs, v3)
+src/inventory.js    Inventory (slots: 36 = 9 hotbar + 27 main, armor: 4;
+                     slot = null or {desc, count}) + isCollectible — K1
+src/chests.js       chest storage (ChestStore 27 slots per chest keyed
+                     "x,y,z"; resolveChestStores double-chest pairing;
+                     makeChestView live container) — L1
+src/items.js        item registry (materials + 9 tools + 12 armor, tiers, SVG icons,
+                    block→tool-category + min-tier maps) — Piece G / K4 armor
+src/recipes.js      27 shaped crafting recipes + offset-tolerant matchRecipe — G (+armor K4, +chest L1)
 src/health.js       Health (hp, breath, regen, fall/drown damage, invulnerable flag)
 src/mobs.js         MobManager — passive Blop mobs (rigged: face-on-front,
                     fur textures, ears/tail, blink/look-at) — Piece H
