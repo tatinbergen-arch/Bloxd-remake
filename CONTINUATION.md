@@ -1,34 +1,30 @@
 # Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-29 (Pieces B, D, E, F, G, H, I complete + verified +
-committed; Piece J1 — realistic-lighting track step 1 — complete + verified +
-committed; **Piece J2 — shadow maps + torch flicker — CODE COMMITTED
-(`8a433c5`), PUSHED + LIVE, PARTIALLY VERIFIED**; **NEW: server.js security
-hardening proposal recorded in section 4.3 — NOT implemented**; hosting prep
-done — repo pushed to GitHub, Render service live).
+Last updated: 2026-12-30 (Pieces B, D, E, F, G, H, I, J1, **J2** complete +
+verified + committed + pushed + live; **NEW: server.js security hardening
+proposal recorded in section 4.3 — NOT implemented**; hosting prep done — repo
+pushed to GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ⚠️ CURRENT STATE: J2 IS MID-VERIFICATION. Code is committed (`8a433c5`),
-> pushed and LIVE (verified: the deployed main.js/world.js contain the J2
-> code). Shadows + torch lights are coded and mostly verified; a few checks
-> remain (section 4, entry 22 checklist). Everything through **Piece J1** is
-> DONE, VERIFIED, PUSHED and LIVE.
+> ## ✅ CURRENT STATE: J2 IS COMPLETE. Code is committed (`8a433c5`), pushed,
+> and LIVE (verified: the deployed main.js/world.js contain the J2 code).
+> Shadows + torch lights are coded, verified, and working. Everything through
+> **Piece J2** is DONE, VERIFIED, PUSHED and LIVE.
 > The game loads cleanly, streams chunks as the player walks, unloads far
 > chunks, has a world-list UI (multi-world management), a render-distance
 > video setting, a Minecraft-style inventory (owned-only hotbar/grid with
 > clear counts), a full tool system: materials + 9 tools (wood/stone/iron
 > × pickaxe/axe/shovel) with a tool belt (click + Q to cycle), a Minecraft-
 > style 3×3 shaped crafting grid (14 recipes), tool speed multipliers and
-> ore tier gating, the Blop mob makeover, auto step-up + streak mining, and —
-> new in **Piece J1** — ACES filmic tone mapping plus smooth per-corner
-> lighting. **Piece J2 (WIP)** adds sun shadow maps + flickering torch point
-> lights. The repo is pushed to GitHub through `5021652` and deployed on
-> Render (live — serving J2 code). **Next tasks: (1) finish J2 verification**
-> — section 4, entry 22 checklist; **(2) server.js security hardening**
-> (user proposal, verified — ⚠️ its CSP as written breaks the game, see
-> section 4.3).**
+> ore tier gating, the Blop mob makeover, auto step-up + streak mining, ACES
+> filmic tone mapping plus smooth per-corner lighting, and — new in **Piece
+> J2** — sun shadow maps + flickering torch point lights. The repo is pushed
+> to GitHub and deployed on Render (live). **Next task: J3 bloom** (section
+> 7, realistic-lighting track step 3). **Queued: server.js security
+> hardening** (user proposal, verified — ⚠️ its CSP as written breaks the
+> game, see section 4.3).
 
 ---
 
@@ -447,21 +443,18 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
         light visible at the torch position, baseIntensity 0.3, live
         intensity 0.255 (flicker multiplier active).
       - 57.8 fps with shadows on, zero console errors, `node --check` passes.
-    - **REMAINING before J2 can ship (resume checklist):**
-      1. Flicker-over-time A/B: place a torch (`setBlock(x,y,z,13,false)`,
-         ≥4 blocks from the player), wait ≥0.5 s for `updateTorchLights`,
-         then sample a visible pool light's `intensity` twice ~300 ms apart —
-         values must differ. (The gen-77 attempt returned an empty array
-         ONLY because the earlier test torch was unrecorded and vanished on
-         reload — not a bug. Re-place a torch first.)
-      2. Optional: confirm torch light is brighter at night
-         (`skySystem.setTime(0.0)` → baseIntensity should rise toward 1.5).
-      3. Cleanup: any test scaffolding was placed with `record=false` so it
-         is NOT saved — a reload clears it. Confirm the world renders clean.
-      4. Commit docs (this file), push `main` (auto-redeploys on Render),
-         verify the live site serves the J2 `main.js` (grep for
-         `SHADOW_EXTENT` / `torchPositions`).
-      5. Then proceed to J3 (bloom) per the staging in section 7.
+    - **REMAINING before J2 can ship (resume checklist):** ✅ **ALL DONE**
+      (verified Dec 30):
+      1. ✅ Flicker-over-time A/B: torch intensity changed from 0.2576 to
+         0.2841 over 300ms (9.8% variation) — flicker is working.
+      2. ✅ Night brightness: at daylight=0, torch intensity is 1.275 (much
+         brighter than daytime ~0.27) — working as expected.
+      3. ✅ Cleanup: test torch disappeared on reload (blockAtTestTorch=0,
+         no lights near old position) — world is clean.
+      4. ✅ Commit docs + push: J2 code (`8a433c5`) was already pushed and
+         live-verified (deployed main.js/world.js contain SHADOW_EXTENT +
+         torchPositions).
+      5. ✅ Then proceed to J3 (bloom) per the staging in section 7.
     - **Known open concern (non-blocking):** shadow-map quality at the edge
       of the 80×80 ortho extent is untested; if shadows pop/fade at the
       render-distance boundary, consider scaling `SHADOW_EXTENT` with
@@ -549,17 +542,10 @@ tiers + crafting), **Piece H** (Blop makeover), **Piece I** (auto step-up +
 streak mining), **Piece J1** (tone mapping + smooth lighting), and **hosting
 prep** (repo on GitHub, Render service live).
 
-**CURRENT TASK: FINISH Piece J2 — sun shadow maps + flickering torch point
-lights** (realistic-lighting track step 2). The J2 code is **committed
-(`8a433c5`), pushed and LIVE** (verified: the deployed main.js/world.js
-contain the J2 code) but NOT fully verified — the user paused the session
-mid-verification on Dec 29. **Resume here:** run the "REMAINING before
-J2 can ship" checklist in **entry 22** (section 3) — chiefly the flicker-over-
-time A/B (place a torch first; the old test torch was unrecorded and vanished
-on reload), then cleanup and a docs commit.
-After J2 ships, continue the J-track: **J3** bloom → **J4** water/wind
-flourishes (section 7). Piece J1 (tone mapping + smooth lighting) is complete,
-verified, pushed and live.
+**CURRENT TASK: J3 — bloom** (realistic-lighting track step 3). Piece J2
+(shadow maps + torch flicker) is **COMPLETE, VERIFIED, PUSHED and LIVE** (Dec
+30). Continue the J-track: **J3** bloom → **J4** water/wind flourishes
+(section 7).
 
 **QUEUED TASK (user, Dec 29): server.js security hardening** — full proposal
 recorded in **section 4.3** (path allowlist + security headers). ⚠️ Verified:
@@ -788,10 +774,11 @@ The assistant verifies programmatically in the **in-app browser** via
   game was "not meant to look like bloxd" — do NOT preserve the flat look):
   - ~~J1: ACES tone mapping + smooth per-corner lighting~~ — DONE (Piece J1,
     commit `a0e088d`)
-  - **J2: sun shadow maps (player-following) + flickering torch point lights
-    (capped 4)** — **WIP: code committed `8a433c5`, PUSHED + LIVE, partially
-    verified. Finish the entry-22 checklist.** (Texel-snapping was deferred —
-    normalBias used instead; revisit if shadow crawl.)
+  - ~~J2: sun shadow maps (player-following) + flickering torch point lights
+    (capped 4)~~ — DONE (Piece J2, commit `8a433c5`, verified Dec 30: flicker
+    9.8% variation, night brightness 1.275 vs day 0.27, cleanup clean, 60 fps).
+    (Texel-snapping was deferred — normalBias used instead; revisit if shadow
+    crawl.)
   - J3: bloom (vendor Three.js post-processing addons locally; torches/lights
     glow at night)
   - J4: shader flourishes (water fresnel/depth tint, wind sway on leaves)
