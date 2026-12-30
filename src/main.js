@@ -3,7 +3,7 @@ import { World, CHUNK_SIZE, WORLD_HEIGHT, buildChunkGeometry } from './world.js'
 import { Player } from './player.js';
 import { raycastVoxel, BlockHighlight } from './raycast.js';
 import { CrackOverlay, ParticleBurst } from './effects.js';
-import { AIR, WATER, getBlock, getHardness, isSolid, isPlant, placeableBlocks } from './blocks.js';
+import { AIR, WATER, CHEST, getBlock, getHardness, isSolid, isPlant, placeableBlocks } from './blocks.js';
 import { saveGame, loadSave } from './save.js';
 import {
   loadWorldsIndex, saveWorldsIndex, getActiveWorld, findWorldBySeed,
@@ -19,6 +19,7 @@ import { Network } from './network.js';
 import { AudioEngine } from './audio.js';
 import { Physics } from './physics.js';
 import { Inventory, isCollectible, descName, maxStack, sameDesc } from './inventory.js';
+import { ChestStore, resolveChestStores, makeChestView, chestKey } from './chests.js';
 import { matchRecipe } from './recipes.js';
 import { getItem, TIERS, ITEMS, itemIconSVG, armorIconSVG, ARMOR_SLOT_TYPES, ARMOR_SLOT_NAMES, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
@@ -296,6 +297,7 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get gameMode() { return gameMode; },
   get worldsIndex() { return worldsIndex; },
   get inventory() { return inventory; },
+  get chestStore() { return chestStore; },
   get heldStack() { return heldStack; },
   get health() { return health; },
   get openInventory() { return openInventory; },
@@ -527,6 +529,16 @@ if (save && save.seed === world.seed) {
 }
 // (The tool belt is gone in K3 — tools are hotbar items now, so there is no
 // selTool to restore. Old saves that carry the field simply ignore it.)
+
+// ---------------------------------------------------------------------------
+// Chest storage (Piece L): one 27-slot container per placed chest, keyed by
+// position. Persisted with the save as an optional `chests` pack — saves
+// without it simply start with no stored items.
+// ---------------------------------------------------------------------------
+const chestStore = new ChestStore();
+if (save && save.seed === world.seed && save.chests) {
+  chestStore.deserialize(save.chests);
+}
 
 // First hotbar render — now that the slots are restored from the save, the
 // icons and count badges show the right state immediately.
@@ -898,6 +910,21 @@ function updateBreaking(dt) {
       if (added < 1) showToast(`Inventory full — ${getBlock(id).name} lost`);
       renderHotbar();
     }
+    if (id === CHEST) {
+      // Breaking a chest drops its stored items into the inventory. Overflow
+      // is lost with a toast — same rule as a full inventory (Piece L).
+      const store = chestStore.get(breaking.x, breaking.y, breaking.z);
+      if (store) {
+        let lost = 0;
+        for (const s of store.slots) {
+          if (!s) continue;
+          const added = inventory.addDesc(s.desc, s.count);
+          if (added < s.count) lost += s.count - added;
+        }
+        if (lost > 0) showToast(`Chest overflow — lost ${lost} item${lost === 1 ? '' : 's'}`);
+        chestStore.remove(breaking.x, breaking.y, breaking.z);
+      }
+    }
     particles.burst(breaking.x, breaking.y, breaking.z, getBlock(id).color);
     audio.breakBlock(id);
     cancelBreaking();
@@ -1024,7 +1051,7 @@ function doSave(manual = false) {
   // saving would orphan a save key a future world could inherit.
   if (!worldsIndex.worlds.some((w) => w.id === activeWorld.id)) return;
   try {
-    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id);
+    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id, chestStore);
     activeWorld.lastPlayed = Date.now();
     saveWorldsIndex(worldsIndex);
     if (manual) showToast('Game saved');

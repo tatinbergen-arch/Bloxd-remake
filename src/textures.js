@@ -27,6 +27,8 @@ export const TILES = {
   coal_ore: 16,
   iron_ore: 17,
   gold_ore: 18,
+  chest_side: 19,
+  chest_top: 20,
 };
 
 export const ATLAS_COLS = 8;
@@ -375,6 +377,54 @@ export function createBlockTexture() {
   ore(TILES.coal_ore, [42, 42, 48], [28, 28, 32]);    // charcoal chunks
   ore(TILES.iron_ore, [196, 154, 118], [150, 112, 82]); // rusty tan
   ore(TILES.gold_ore, [244, 204, 66], [196, 152, 36]);  // bright gold
+
+  // Chest side (Piece L): warm wooden body with a dark frame, the lid seam
+  // across the upper third and a metal latch with a keyhole. The latch is
+  // drawn on every side so the block reads as a chest from any angle.
+  fill(TILES.chest_side, [154, 112, 62], 8);
+  patch(TILES.chest_side, [134, 96, 52], 4, 3);      // darker grain patches
+  for (let i = 0; i < TILE; i++) {                   // dark frame
+    px(TILES.chest_side, i, 0, 96, 68, 36);
+    px(TILES.chest_side, i, 15, 96, 68, 36);
+    px(TILES.chest_side, 0, i, 96, 68, 36);
+    px(TILES.chest_side, 15, i, 96, 68, 36);
+  }
+  for (let x = 1; x < 15; x++) {                     // lid seam + highlight
+    px(TILES.chest_side, x, 5, 104, 74, 38);
+    px(TILES.chest_side, x, 6, 132, 96, 52);
+  }
+  for (let y = 3; y <= 8; y++) {                     // metal latch plate
+    for (let x = 6; x <= 9; x++) {
+      const d = (rnd() * 2 - 1) * 10;
+      px(TILES.chest_side, x, y, 148 + d, 148 + d, 154 + d);
+    }
+  }
+  px(TILES.chest_side, 7, 5, 58, 58, 64);            // keyhole
+  px(TILES.chest_side, 8, 5, 58, 58, 64);
+  px(TILES.chest_side, 7, 6, 58, 58, 64);
+  px(TILES.chest_side, 6, 3, 190, 190, 196);         // latch highlight
+  px(TILES.chest_side, 9, 8, 96, 96, 102);           // latch shadow
+
+  // Chest top (Piece L): the lid — lighter planks, dark frame, plank seams
+  // and two metal bands wrapping it.
+  fill(TILES.chest_top, [172, 128, 74], 8);
+  patch(TILES.chest_top, [150, 110, 62], 4, 3);
+  for (let i = 0; i < TILE; i++) {                   // dark frame
+    px(TILES.chest_top, i, 0, 96, 68, 36);
+    px(TILES.chest_top, i, 15, 96, 68, 36);
+    px(TILES.chest_top, 0, i, 96, 68, 36);
+    px(TILES.chest_top, 15, i, 96, 68, 36);
+  }
+  for (let x = 1; x < 15; x++) {                     // plank seams
+    px(TILES.chest_top, x, 5, 122, 88, 48);
+    px(TILES.chest_top, x, 10, 122, 88, 48);
+  }
+  for (let y = 1; y < 15; y++) {                     // metal bands
+    const d = (rnd() * 2 - 1) * 8;
+    px(TILES.chest_top, 3, y, 140 + d, 140 + d, 146 + d);
+    px(TILES.chest_top, 12, y, 140 + d, 140 + d, 146 + d);
+  }
+  speck(TILES.chest_top, [196, 156, 100], 5);        // sun-bleached grain
 
   ctx.putImageData(img, 0, 0);
 

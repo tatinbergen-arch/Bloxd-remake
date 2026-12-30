@@ -23,6 +23,7 @@ export const GLASS = 14;
 export const COAL_ORE = 15;
 export const IRON_ORE = 16;
 export const GOLD_ORE = 17;
+export const CHEST = 18;
 
 export const blocks = {
   [AIR]:    { id: AIR,    name: 'Air',    color: 0x000000, solid: false, transparent: true },
@@ -49,10 +50,14 @@ export const blocks = {
   [COAL_ORE]: { id: COAL_ORE, name: 'Coal Ore', color: 0x3a3a40, solid: true, transparent: false, hardness: 0.90, tiles: TILES.coal_ore },
   [IRON_ORE]: { id: IRON_ORE, name: 'Iron Ore', color: 0xc49a76, solid: true, transparent: false, hardness: 1.10, tiles: TILES.iron_ore },
   [GOLD_ORE]: { id: GOLD_ORE, name: 'Gold Ore', color: 0xf4cc42, solid: true, transparent: false, hardness: 1.30, tiles: TILES.gold_ore },
+  // Chest: solid storage block (Piece L). Right-click opens its 27-slot
+  // contents; two side-by-side chests merge into a 54-slot double chest.
+  // Breaking it drops the stored items into your inventory.
+  [CHEST]:  { id: CHEST,  name: 'Chest',  color: 0x9a6f38, solid: true, transparent: false, hardness: 0.50, tiles: { top: TILES.chest_top, side: TILES.chest_side, bottom: TILES.chest_side } },
 };
 
 // Blocks the player can place (hotbar order).
-export const placeableBlocks = [GRASS, DIRT, STONE, SAND, WOOD, PLANKS, LEAVES, TALL_GRASS, FLOWER_RED, FLOWER_YELLOW, TORCH, WATER, GLASS, COAL_ORE, IRON_ORE, GOLD_ORE];
+export const placeableBlocks = [GRASS, DIRT, STONE, SAND, WOOD, PLANKS, LEAVES, TALL_GRASS, FLOWER_RED, FLOWER_YELLOW, TORCH, WATER, GLASS, COAL_ORE, IRON_ORE, GOLD_ORE, CHEST];
 
 export function isSolid(id) {
   return blocks[id] ? blocks[id].solid : false;

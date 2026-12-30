@@ -14,9 +14,11 @@ import { Inventory } from './inventory.js';
 // (world generation v2: biomes, caves, ores) are migrated on load by
 // migrateV2ToV3 so existing worlds keep their inventory. Older generator
 // versions are still rejected so terrain and saved edits stay compatible.
+// Piece L added an optional `chests` pack (chest contents) within v3 —
+// saves without it load fine and simply start with no stored items.
 const SAVE_VERSION = 3;
 
-export function saveGame(world, player, selectedIndex, inventory, health, worldId) {
+export function saveGame(world, player, selectedIndex, inventory, health, worldId, chestStore) {
   const invData = inventory ? inventory.serialize() : { slots: [], armor: [] };
   const data = {
     version: SAVE_VERSION,
@@ -37,6 +39,10 @@ export function saveGame(world, player, selectedIndex, inventory, health, worldI
     slots: invData.slots,
     armor: invData.armor,
     health: health ? health.serialize() : null,
+    // Chest contents (Piece L): only non-empty chests are packed, as
+    // [key, [[slotIndex, desc, count], …]]. Optional — saves without it
+    // simply start with no stored items (same pattern as `health`).
+    chests: chestStore ? chestStore.serialize() : [],
   };
   localStorage.setItem(worldSaveKey(worldId), JSON.stringify(data));
   return data;

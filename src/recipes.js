@@ -11,7 +11,7 @@
 // The grid is a 9-element array (row-major); each cell is null or an
 // ingredient descriptor of the same shape as the `key` values.
 
-import { WOOD, PLANKS, SAND, GLASS, TORCH, STONE, COAL_ORE, IRON_ORE } from './blocks.js';
+import { WOOD, PLANKS, SAND, GLASS, TORCH, STONE, COAL_ORE, IRON_ORE, CHEST } from './blocks.js';
 
 const B = (id) => ({ kind: 'block', id });
 const I = (key) => ({ kind: 'item', key });
@@ -23,6 +23,7 @@ export const RECIPES = [
   { name: 'Glass',      pattern: ['S', 'S'], key: { S: B(SAND) },                          output: { ...B(GLASS), count: 1 } },
   { name: 'Iron Ingot', pattern: ['I', 'C'], key: { I: B(IRON_ORE), C: B(COAL_ORE) },      output: { ...I('iron_ingot'), count: 1 } },
   { name: 'Torch',      pattern: ['C', 'S'], key: { C: B(COAL_ORE), S: I('stick') },       output: { ...B(TORCH), count: 4 } },
+  { name: 'Chest',      pattern: ['PPP', 'P P', 'PPP'], key: { P: B(PLANKS) },             output: { ...B(CHEST), count: 1 } },
 
   // --- Pickaxes: 3 material across the top, 2 sticks down the middle ------
   { name: 'Wooden Pickaxe', pattern: ['MMM', ' S ', ' S '], key: { M: B(PLANKS),    S: I('stick') }, output: { ...I('wood_pickaxe'), count: 1 } },
