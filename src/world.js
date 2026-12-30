@@ -970,23 +970,36 @@ const PLANT_QUADS = [
   { corners: [[1 - PLANT_T, 0, PLANT_T], [PLANT_T, 0, 1 - PLANT_T], [PLANT_T, 1, 1 - PLANT_T], [1 - PLANT_T, 1, PLANT_T]] },
 ];
 
+// J4: water depth tint — count contiguous water blocks from (x,y,z) downward
+// (inclusive), capped at 12. Stored as a per-vertex attribute so the water
+// shader can darken/deepen the color of deep water.
+function waterDepthBelow(world, x, y, z) {
+  let d = 1;
+  for (let yy = y - 1; yy >= 0 && d < 12; yy--) {
+    if (world.getBlock(x, yy, z) !== WATER) break;
+    d++;
+  }
+  return d;
+}
+
 /**
  * Build all geometry for a chunk.
  * Returns { opaque, plants, water } — each a BufferGeometry or null.
  */
 export function buildChunkGeometry(world, chunk) {
-  const opaque = { positions: [], normals: [], colors: [], uvs: [], indices: [] };
+  const opaque = { positions: [], normals: [], colors: [], uvs: [], indices: [], sway: [] };
   const plants = { positions: [], normals: [], colors: [], uvs: [], indices: [] };
-  const water = { positions: [], normals: [], colors: [], uvs: [], indices: [] };
+  const water = { positions: [], normals: [], colors: [], uvs: [], indices: [], depth: [] };
   smoothLightState.fill(0); // fresh smooth-lighting sample cache for this chunk
 
-  function emit(target, corners, nx, ny, nz, colArr, uvArr) {
+  function emit(target, corners, nx, ny, nz, colArr, uvArr, extraArr, extraVal) {
     const base = target.positions.length / 3;
     for (let i = 0; i < 4; i++) {
       target.positions.push(corners[i][0], corners[i][1], corners[i][2]);
       target.normals.push(nx, ny, nz);
       target.colors.push(colArr[i * 3], colArr[i * 3 + 1], colArr[i * 3 + 2]);
       target.uvs.push(uvArr[i][0], uvArr[i][1]);
+      if (extraArr) extraArr.push(extraVal);
     }
     target.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
@@ -1018,6 +1031,8 @@ export function buildChunkGeometry(world, chunk) {
 
         if (id === WATER) {
           // Water: only faces touching air (separate transparent pass).
+          // J4: depth tint — how deep this water column is (drives the shader).
+          const depthVal = waterDepthBelow(world, wx, y, wz);
           for (let fi = 0; fi < FACES.length; fi++) {
             const face = FACES[fi];
             const [dx, dy, dz] = face.dir;
@@ -1032,13 +1047,15 @@ export function buildChunkGeometry(world, chunk) {
               s * cornerLightRGB[3], s * cornerLightRGB[4], s * cornerLightRGB[5],
               s * cornerLightRGB[6], s * cornerLightRGB[7], s * cornerLightRGB[8],
               s * cornerLightRGB[9], s * cornerLightRGB[10], s * cornerLightRGB[11]
-            ], uvs);
+            ], uvs, water.depth, depthVal);
           }
           continue;
         }
 
         // Opaque blocks: standard face culling. Vertex color is the baked
         // face shade × ambient occlusion × light — the atlas texture provides color.
+        // J4: leaves get sway=1 so the wind shader can bend them; everything else 0.
+        const swayVal = (id === LEAVES) ? 1 : 0;
         for (let fi = 0; fi < FACES.length; fi++) {
           const face = FACES[fi];
           const [dx, dy, dz] = face.dir;
@@ -1054,7 +1071,7 @@ export function buildChunkGeometry(world, chunk) {
             const s = face.shade * vertexAO(world, wx, y, wz, face, face.corners[i]);
             cols.push(s * cornerLightRGB[i * 3], s * cornerLightRGB[i * 3 + 1], s * cornerLightRGB[i * 3 + 2]);
           }
-          emit(opaque, corners, dx, dy, dz, cols, uvs);
+          emit(opaque, corners, dx, dy, dz, cols, uvs, opaque.sway, swayVal);
         }
       }
     }
@@ -1067,6 +1084,13 @@ export function buildChunkGeometry(world, chunk) {
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(t.normals, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(t.colors, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(t.uvs, 2));
+    // J4: optional per-vertex attributes — aSway (leaves wind) / aDepth (water tint).
+    if (t.sway && t.sway.length === t.positions.length / 3) {
+      geometry.setAttribute('aSway', new THREE.Float32BufferAttribute(t.sway, 1));
+    }
+    if (t.depth && t.depth.length === t.positions.length / 3) {
+      geometry.setAttribute('aDepth', new THREE.Float32BufferAttribute(t.depth, 1));
+    }
     geometry.setIndex(t.indices);
     return geometry;
   }

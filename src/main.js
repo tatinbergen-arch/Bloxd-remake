@@ -147,6 +147,24 @@ applyRenderDistance();
 
 const blockTexture = createBlockTexture();
 const chunkMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, map: blockTexture });
+// J4: wind sway on leaves. The mesher tags leaf vertices with aSway=1; the
+// vertex shader below bends them with two overlapping sine waves driven by a
+// shared uTime uniform. Positions are world-space, so the sway is continuous
+// across chunk borders. Non-leaf vertices (aSway=0) are untouched.
+const windTime = { value: 0 };
+chunkMaterial.onBeforeCompile = (shader) => {
+  shader.uniforms.uTime = windTime;
+  shader.vertexShader = 'uniform float uTime;\nattribute float aSway;\n' + shader.vertexShader.replace(
+    '#include <begin_vertex>',
+    `#include <begin_vertex>
+    if (aSway > 0.5) {
+      float sway = sin(uTime * 1.6 + position.x * 0.45 + position.z * 0.45) * 0.6
+                 + sin(uTime * 2.4 + position.x * 0.30 - position.z * 0.20) * 0.4;
+      transformed.x += sway * 0.06;
+      transformed.z += sway * 0.04;
+    }`
+  );
+};
 const plantMaterial = new THREE.MeshLambertMaterial({
   vertexColors: true,
   side: THREE.DoubleSide,
@@ -164,10 +182,20 @@ const waterMaterial = new THREE.MeshLambertMaterial({
 // Animated water: top faces (normal.y > 0.5) bob with two overlapping sine
 // waves driven by a shared uTime uniform (advanced every frame in animate()).
 // Positions are world-space, so waves stay continuous across chunk borders.
+// J4: also adds a fresnel sky-reflection at grazing angles and a depth tint
+// (deep water reads darker/more saturated) via the aDepth vertex attribute.
 const waterTime = { value: 0 };
 waterMaterial.onBeforeCompile = (shader) => {
   shader.uniforms.uTime = waterTime;
-  shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader.replace(
+  // Vertex: declare the depth attribute + world-space varyings, keep the waves.
+  shader.vertexShader = [
+    'uniform float uTime;',
+    'attribute float aDepth;',
+    'varying vec3 vWorldPos;',
+    'varying vec3 vWorldNormal;',
+    'varying float vDepth;',
+    '',
+  ].join('\n') + shader.vertexShader.replace(
     '#include <begin_vertex>',
     `#include <begin_vertex>
     if (normal.y > 0.5) {
@@ -175,6 +203,34 @@ waterMaterial.onBeforeCompile = (shader) => {
               + sin(position.z * 0.45 + uTime * 1.2) * 0.35
               + sin((position.x + position.z) * 0.30 + uTime * 0.8) * 0.25;
       transformed.y += w * 0.07;
+    }
+    vDepth = aDepth;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+  );
+  // Fragment: declare the varyings, then shade fresnel + depth tint right
+  // after outgoingLight is assembled (so fog + tone mapping still apply).
+  shader.fragmentShader = [
+    'varying vec3 vWorldPos;',
+    'varying vec3 vWorldNormal;',
+    'varying float vDepth;',
+    '',
+  ].join('\n') + shader.fragmentShader.replace(
+    'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
+    `vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
+    // J4: water fresnel + depth tint.
+    {
+      vec3 viewDir = normalize(cameraPosition - vWorldPos);
+      vec3 wNormal = normalize(vWorldNormal);
+      if (!gl_FrontFacing) wNormal = -wNormal; // double-sided: face the viewer
+      float ndv = clamp(dot(viewDir, wNormal), 0.0, 1.0);
+      float fresnel = pow(1.0 - ndv, 3.0);
+      // Depth tint: deeper water -> darker, more saturated blue.
+      float depthFactor = clamp((vDepth - 1.0) / 7.0, 0.0, 1.0);
+      outgoingLight = mix(outgoingLight, outgoingLight * vec3(0.30, 0.50, 0.80), depthFactor * 0.7);
+      // Fresnel: grazing angles pick up a sky-ish reflection tint.
+      vec3 fresnelColor = vec3(0.50, 0.65, 0.80);
+      outgoingLight = mix(outgoingLight, fresnelColor, fresnel * 0.5);
     }`
   );
 };
@@ -291,6 +347,35 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
     waterTime.value = t0; const a2 = grab(); // control: same time → identical
     waterTime.value = t1; const b = grab();
     waterTime.value = saved;
+    rt.dispose();
+    let sameDiff = 0, diff = 0;
+    for (let i = 0; i < buf.length; i++) {
+      if (a[i] !== a2[i]) sameDiff++;
+      if (a[i] !== b[i]) diff++;
+    }
+    return { sameDiff, diff, pixels: w * h };
+  },
+  // Test hook (J4): same idea as waterWaveCheck but for the leaf wind sway.
+  // Freezes waterTime (so water is still) and varies windTime; any pixel diff
+  // comes from aSway>0 geometry (leaves) moving. sameDiff must be 0.
+  windWaveCheck: (t0, t1, w = 320, h = 200) => {
+    const rt = new THREE.WebGLRenderTarget(w, h);
+    const buf = new Uint8Array(w * h * 4);
+    const grab = () => {
+      renderer.setRenderTarget(rt);
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
+      renderer.setRenderTarget(null);
+      return buf.slice();
+    };
+    const savedWind = windTime.value;
+    const savedWater = waterTime.value;
+    waterTime.value = 123.4; // freeze water so it can't contribute to the diff
+    windTime.value = t0; const a = grab();
+    windTime.value = t0; const a2 = grab(); // control: same time -> identical
+    windTime.value = t1; const b = grab();
+    windTime.value = savedWind;
+    waterTime.value = savedWater;
     rt.dispose();
     let sameDiff = 0, diff = 0;
     for (let i = 0; i < buf.length; i++) {
@@ -1929,6 +2014,7 @@ function animate() {
   skySystem.update(dt, camera.position);
   lastDaylight = skySystem.daylight; // getter — update() stores state internally
   waterTime.value += dt; // drives the water surface waves
+  windTime.value += dt;  // J4: drives the leaf wind sway
   physics.tick(dt, player.position); // falling sand + flowing water
 
   // J2: Shadow camera follows the player (texel-snapped to avoid shimmer).
