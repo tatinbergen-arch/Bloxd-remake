@@ -1,11 +1,14 @@
-// Items: the non-block things — materials and tools.
+// Items: the non-block things — materials, tools and armor.
 //
 // Tools are the heart of the tool-tier system: each tool has a type
 // (pickaxe / axe / shovel) and a tier (wood → stone → iron). Mining with the
 // selected tool that matches a block's category is faster, and some ores can
-// only be mined with a tool of a sufficient tier. Tools are picked manually:
-// click a slot on the tool belt (above the hotbar) or press Q to cycle.
-// No durability — tools are permanent once crafted.
+// only be mined with a tool of a sufficient tier. Tools are real hotbar items
+// (Piece K3) — no durability, permanent once crafted.
+//
+// Armor (Piece K4) comes in the same three tiers × four pieces (helmet,
+// chestplate, leggings, boots). Equip pieces in the E-menu's armor slots to
+// reduce incoming damage (see Health.armorReduction).
 //
 // Icons are generated procedurally as inline SVG (no external assets).
 
@@ -23,7 +26,7 @@ export const TIER_COLORS = [0x9a9a9a, 0xb8945f, 0x8d8d8d, 0xd8d8e0];
 
 const HANDLE = '#7a5230'; // wooden handle colour for every tool
 
-// Item registry. Keys are strings; `kind` is 'material' or 'tool'.
+// Item registry. Keys are strings; `kind` is 'material', 'tool' or 'armor'.
 export const ITEMS = {
   stick:         { key: 'stick',         name: 'Stick',         kind: 'material', color: 0x8a5a33 },
   iron_ingot:    { key: 'iron_ingot',    name: 'Iron Ingot',    kind: 'material', color: 0xd8d8e0 },
@@ -36,7 +39,30 @@ export const ITEMS = {
   wood_shovel:   { key: 'wood_shovel',   name: 'Wooden Shovel',  kind: 'tool', type: 'shovel', tier: 1, color: TIER_COLORS[1] },
   stone_shovel:  { key: 'stone_shovel',  name: 'Stone Shovel',   kind: 'tool', type: 'shovel', tier: 2, color: TIER_COLORS[2] },
   iron_shovel:   { key: 'iron_shovel',   name: 'Iron Shovel',    kind: 'tool', type: 'shovel', tier: 3, color: TIER_COLORS[3] },
+
+  // --- Armor (Piece K4): helmet / chestplate / leggings / boots × 3 tiers ----
+  // Armor points drive damage reduction (see Health.armorReduction): the
+  // equipped total × 5% is subtracted from incoming damage, capped at 80%.
+  //   helmet 1/2/3 · chestplate 2/3/4 · leggings 1/2/3 · boots 1/2/3
+  //   (wood total 5 → 25% · stone 9 → 45% · iron 13 → 65%)
+  wood_helmet:      { key: 'wood_helmet',      name: 'Wooden Helmet',      kind: 'armor', armorType: 'helmet',     tier: 1, armorPoints: 1, color: TIER_COLORS[1] },
+  stone_helmet:     { key: 'stone_helmet',     name: 'Stone Helmet',     kind: 'armor', armorType: 'helmet',     tier: 2, armorPoints: 2, color: TIER_COLORS[2] },
+  iron_helmet:      { key: 'iron_helmet',      name: 'Iron Helmet',      kind: 'armor', armorType: 'helmet',     tier: 3, armorPoints: 3, color: TIER_COLORS[3] },
+  wood_chestplate:  { key: 'wood_chestplate',  name: 'Wooden Chestplate', kind: 'armor', armorType: 'chestplate', tier: 1, armorPoints: 2, color: TIER_COLORS[1] },
+  stone_chestplate: { key: 'stone_chestplate', name: 'Stone Chestplate',  kind: 'armor', armorType: 'chestplate', tier: 2, armorPoints: 3, color: TIER_COLORS[2] },
+  iron_chestplate:  { key: 'iron_chestplate',  name: 'Iron Chestplate',   kind: 'armor', armorType: 'chestplate', tier: 3, armorPoints: 4, color: TIER_COLORS[3] },
+  wood_leggings:    { key: 'wood_leggings',    name: 'Wooden Leggings',    kind: 'armor', armorType: 'leggings',   tier: 1, armorPoints: 1, color: TIER_COLORS[1] },
+  stone_leggings:   { key: 'stone_leggings',   name: 'Stone Leggings',   kind: 'armor', armorType: 'leggings',   tier: 2, armorPoints: 2, color: TIER_COLORS[2] },
+  iron_leggings:    { key: 'iron_leggings',    name: 'Iron Leggings',    kind: 'armor', armorType: 'leggings',   tier: 3, armorPoints: 3, color: TIER_COLORS[3] },
+  wood_boots:       { key: 'wood_boots',       name: 'Wooden Boots',       kind: 'armor', armorType: 'boots',      tier: 1, armorPoints: 1, color: TIER_COLORS[1] },
+  stone_boots:      { key: 'stone_boots',      name: 'Stone Boots',      kind: 'armor', armorType: 'boots',      tier: 2, armorPoints: 2, color: TIER_COLORS[2] },
+  iron_boots:       { key: 'iron_boots',       name: 'Iron Boots',       kind: 'armor', armorType: 'boots',      tier: 3, armorPoints: 3, color: TIER_COLORS[3] },
 };
+
+// The four armor slot types, in slot order (0 = helmet … 3 = boots).
+export const ARMOR_SLOT_TYPES = ['helmet', 'chestplate', 'leggings', 'boots'];
+// Friendly names for toasts / titles.
+export const ARMOR_SLOT_NAMES = ['Helmet', 'Chestplate', 'Leggings', 'Boots'];
 
 // Every tool key, in registry order. (The tool belt is gone — tools are real
 // hotbar items now, Piece K3 — but this registry list is still handy.)
@@ -49,6 +75,11 @@ export function getItem(key) {
 export function isToolKey(key) {
   const d = ITEMS[key];
   return !!d && d.kind === 'tool';
+}
+
+export function isArmorKey(key) {
+  const d = ITEMS[key];
+  return !!d && d.kind === 'armor';
 }
 
 // Which tool type is "correct" for a block. Blocks without an entry are
@@ -97,12 +128,46 @@ function materialSVG(key) {
     + '<path d="M5.5 6 L10.5 6 L11.5 8 L4.5 8 Z" fill="#ececf2"/></svg>';
 }
 
-// SVG markup for an item icon (tool or material). '' for unknown keys.
+// Procedural armor icons: one simple silhouette per piece type, tinted with
+// the tier colour. Same 16×16 viewBox as the tool icons.
+export function armorIconSVG(armorType, color) {
+  const c = '#' + color.toString(16).padStart(6, '0');
+  let shape;
+  if (armorType === 'helmet') {
+    // Dome + two side flaps (Minecraft-ish helm silhouette).
+    shape = `<path d="M3 9 Q3 2.5 8 2.5 Q13 2.5 13 9 L13 11 L10.5 11 L10.5 8 Q8 6 5.5 8 L5.5 11 L3 11 Z" fill="${c}"/>`
+      + `<rect x="3" y="11" width="2.5" height="2.5" fill="${c}"/>`
+      + `<rect x="10.5" y="11" width="2.5" height="2.5" fill="${c}"/>`
+      + `<rect x="5" y="3.5" width="2" height="1.2" rx="0.6" fill="rgba(255,255,255,0.35)"/>`;
+  } else if (armorType === 'chestplate') {
+    // Torso: shoulders, sleeves stubs, body.
+    shape = `<path d="M4.5 2 L7 3.5 L9 3.5 L11.5 2 L14 4.5 L12 6.5 L12 14 L4 14 L4 6.5 L2 4.5 Z" fill="${c}"/>`
+      + `<rect x="6.8" y="5" width="2.4" height="9" fill="rgba(0,0,0,0.18)"/>`;
+  } else if (armorType === 'leggings') {
+    // Waistband + two legs.
+    shape = `<rect x="4" y="2" width="8" height="3.5" fill="${c}"/>`
+      + `<rect x="4.5" y="5.5" width="3" height="8.5" fill="${c}"/>`
+      + `<rect x="8.5" y="5.5" width="3" height="8.5" fill="${c}"/>`
+      + `<rect x="4" y="2" width="8" height="1.1" fill="rgba(255,255,255,0.25)"/>`;
+  } else { // boots
+    // Two L-shaped boots, toes pointing outward.
+    shape = `<path d="M3.5 4 H6.5 V10.5 L8 12 V13.5 H3.5 Z" fill="${c}"/>`
+      + `<path d="M9.5 4 H12.5 V13.5 H8 V12 L9.5 10.5 Z" fill="${c}"/>`
+      + `<rect x="3.5" y="4" width="3" height="1.1" fill="rgba(255,255,255,0.25)"/>`
+      + `<rect x="9.5" y="4" width="3" height="1.1" fill="rgba(255,255,255,0.25)"/>`;
+  }
+  return `<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${shape}</svg>`;
+}
+
+// SVG markup for an item icon (tool, material or armor). '' for unknown keys.
 export function itemIconSVG(key) {
   const def = ITEMS[key];
   if (!def) return '';
   if (def.kind === 'tool') {
     return toolSVG(def.type, '#' + def.color.toString(16).padStart(6, '0'));
+  }
+  if (def.kind === 'armor') {
+    return armorIconSVG(def.armorType, def.color);
   }
   return materialSVG(key);
 }

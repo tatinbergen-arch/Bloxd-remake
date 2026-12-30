@@ -1,13 +1,15 @@
 // Inventory — slot-based (Piece K1).
 //
-// 36 slots: 0–8 = hotbar, 9–35 = main grid. Plus 4 armor slots (the armor
-// SYSTEM is a later piece — K4 — but the slots exist now so the UI can show
-// them). Each slot is `null` or `{ desc, count }` where `desc` is either
+// 36 slots: 0–8 = hotbar, 9–35 = main grid. Plus 4 armor slots (Piece K4):
+// typed helmet / chestplate / leggings / boots — equipped pieces reduce
+// incoming damage (see Health.armorReduction). Each slot is `null` or
+// `{ desc, count }` where `desc` is either
 // `{ kind: 'block', id }` or `{ kind: 'item', key }`.
 //
-// Stacking: blocks and materials stack to 64; tools do not stack (max 1).
-// `add()` merges into existing stacks first, then fills empty slots, and
-// returns how many it actually placed — the caller toasts the overflow.
+// Stacking: blocks and materials stack to 64; tools and armor do not
+// stack (max 1). `add()` merges into existing stacks first, then fills
+// empty slots, and returns how many it actually placed — the caller toasts
+// the overflow.
 //
 // Saves are version 3 (`slots` + `armor` packs). v2 saves (the old count
 // model) migrate via `Inventory.migrateFromV2`.
@@ -27,11 +29,11 @@ export function isCollectible(id) {
   return id !== AIR && id !== WATER;
 }
 
-// Max stack size for a descriptor: tools 1, everything else 64.
+// Max stack size for a descriptor: tools and armor 1, everything else 64.
 export function maxStack(desc) {
   if (desc && desc.kind === 'item') {
     const def = getItem(desc.key);
-    return def && def.kind === 'tool' ? TOOL_STACK : MAX_STACK;
+    return def && (def.kind === 'tool' || def.kind === 'armor') ? TOOL_STACK : MAX_STACK;
   }
   return MAX_STACK;
 }
@@ -135,6 +137,20 @@ export class Inventory {
   itemGet(key) { return this.countDesc({ kind: 'item', key }); }
   itemHas(key, n) { return this.itemGet(key) >= n; }
   itemRemove(key, n) { return this.removeDesc({ kind: 'item', key }, n); }
+
+  // --- Armor (Piece K4) -------------------------------------------------------
+
+  // Total armor points of the currently equipped pieces (0 when bare).
+  // main.js turns this into Health.armorReduction (points × 5%, capped 80%).
+  armorPointsTotal() {
+    let total = 0;
+    for (const s of this.armor) {
+      if (!s || s.desc.kind !== 'item') continue;
+      const def = getItem(s.desc.key);
+      if (def && def.kind === 'armor') total += def.armorPoints || 0;
+    }
+    return total;
+  }
 
   // --- Slot accessors for the UI --------------------------------------------
 

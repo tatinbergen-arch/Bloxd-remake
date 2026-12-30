@@ -20,7 +20,7 @@ import { AudioEngine } from './audio.js';
 import { Physics } from './physics.js';
 import { Inventory, isCollectible, descName, maxStack, sameDesc } from './inventory.js';
 import { matchRecipe } from './recipes.js';
-import { getItem, TIERS, ITEMS, itemIconSVG, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
+import { getItem, TIERS, ITEMS, itemIconSVG, armorIconSVG, ARMOR_SLOT_TYPES, ARMOR_SLOT_NAMES, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
 import { MobManager } from './mobs.js';
 // J3: Post-processing for bloom effect.
@@ -1582,6 +1582,102 @@ document.addEventListener('mouseup', () => { pressState = null; });
 // Right-click anywhere in the inventory menu must not open the browser menu.
 document.getElementById('inventory-menu').addEventListener('contextmenu', (e) => e.preventDefault());
 
+// --- Armor slot interaction (Piece K4) ----------------------------------------
+
+// Does armor slot `a` (0=helmet … 3=boots) accept this descriptor?
+// Only the matching armor piece fits — like Minecraft.
+function armorAccepts(a, desc) {
+  if (!desc || desc.kind !== 'item') return false;
+  const def = getItem(desc.key);
+  return !!def && def.kind === 'armor' && def.armorType === ARMOR_SLOT_TYPES[a];
+}
+
+// Common follow-up for any armor change: recompute the damage reduction,
+// refresh the HUD badge, persist, re-render.
+function afterArmorChange() {
+  audio.uiClick();
+  updateArmorReduction();
+  doSave(false);
+  renderInventory();
+}
+
+// Left-press on an armor slot: pick up the equipped piece if the cursor is
+// empty. A held piece is placed on release (onArmorMouseUp), so a simple
+// click never double-acts.
+function onArmorMouseDown(a) {
+  if (heldStack) { pressState = { originSlot: 'armor' + a, pickedUp: false }; return; }
+  const s = inventory.armor[a];
+  pressState = { originSlot: 'armor' + a, pickedUp: false };
+  if (!s) return;
+  heldStack = { desc: { ...s.desc }, count: 1 };
+  inventory.armor[a] = null;
+  pressState.pickedUp = true;
+  afterArmorChange();
+}
+
+// Left-release on an armor slot: place the held piece if it fits the slot.
+function onArmorMouseUp(a) {
+  if (!pressState) return;
+  const justPickedUp = pressState.pickedUp && pressState.originSlot === 'armor' + a;
+  pressState = null;
+  if (!heldStack || justPickedUp) return;
+  if (!armorAccepts(a, heldStack.desc)) {
+    showToast(`Armor slots only accept ${ARMOR_SLOT_NAMES[a].toLowerCase()}s`);
+    return;
+  }
+  const s = inventory.armor[a];
+  inventory.armor[a] = heldStack;
+  heldStack = s; // null if the slot was empty; otherwise the old piece goes to the cursor
+  afterArmorChange();
+}
+
+// Right-click on an armor slot: pick up (empty cursor) or place/swap (held).
+function onArmorContextMenu(a) {
+  if (!heldStack && inventory.armor[a]) {
+    heldStack = { desc: { ...inventory.armor[a].desc }, count: 1 };
+    inventory.armor[a] = null;
+    afterArmorChange();
+  } else if (heldStack) {
+    if (!armorAccepts(a, heldStack.desc)) {
+      showToast(`Armor slots only accept ${ARMOR_SLOT_NAMES[a].toLowerCase()}s`);
+      return;
+    }
+    const s = inventory.armor[a];
+    inventory.armor[a] = heldStack;
+    heldStack = s;
+    afterArmorChange();
+  }
+}
+
+// Recompute Health.armorReduction from the equipped armor (points × 5%,
+// capped at 80%) and refresh the HUD badge. Derived state — never serialized;
+// recomputed on equip/unequip and once at startup from the restored save.
+function updateArmorReduction() {
+  const pts = inventory.armorPointsTotal();
+  health.armorReduction = Math.min(0.8, pts * 0.05);
+  renderArmorBadge();
+}
+
+// Build one armor-slot cell (a = 0..3) with the equip/unequip wiring.
+function makeArmorSlotEl(a) {
+  const s = inventory.armor[a];
+  const slot = document.createElement('div');
+  slot.className = 'inv-slot armor-slot';
+  if (s && s.desc.kind === 'item') {
+    const def = getItem(s.desc.key);
+    slot.title = `${def.name} (+${def.armorPoints} armor) — click to unequip`;
+    slot.insertAdjacentHTML('beforeend', armorIconSVG(def.armorType, def.color));
+  } else {
+    slot.title = `${ARMOR_SLOT_NAMES[a]} slot — drop a ${ARMOR_SLOT_NAMES[a].toLowerCase()} here to equip it`;
+  }
+  slot.addEventListener('mousedown', (e) => {
+    if (e.button === 0) { e.preventDefault(); onArmorMouseDown(a); }
+  });
+  slot.addEventListener('mouseup', (e) => { if (e.button === 0) onArmorMouseUp(a); });
+  slot.addEventListener('contextmenu', (e) => { e.preventDefault(); onArmorContextMenu(a); });
+  return slot;
+}
+
 // Build one inventory-slot cell (slot index i) with icon, count and the
 // drag & drop / split wiring. Empty slots render as empty cells.
 function makeInventorySlotEl(i, isSelected = false) {
@@ -1864,13 +1960,13 @@ function renderInventory() {
   invHotbarSectionEl.style.display = '';
   invGridSubtitleEl.textContent = 'Inventory';
 
-  // Armor row: 4 inert slots — the armor system arrives in K4.
+  // Armor row (Piece K4): 4 typed slots — helmet, chestplate, leggings,
+  // boots. Drag a matching piece here (or right-click it) to equip it;
+  // equipped pieces reduce incoming damage (shown as a badge above the
+  // hearts in the HUD).
   invArmorEl.innerHTML = '';
   for (let a = 0; a < inventory.armor.length; a++) {
-    const slot = document.createElement('div');
-    slot.className = 'inv-slot armor-inert';
-    slot.title = 'Armor slot — the armor system arrives in K4';
-    invArmorEl.appendChild(slot);
+    invArmorEl.appendChild(makeArmorSlotEl(a));
   }
 
   // Main grid: slots 9–35 (27 cells), in slot order.
@@ -1886,9 +1982,12 @@ function renderInventory() {
   }
 
   // Hint line: tells the player what a click will do right now.
+  const heldDef = heldStack && heldStack.desc.kind === 'item' ? getItem(heldStack.desc.key) : null;
   invHintEl.textContent = heldStack
-    ? `Holding ${heldStack.count}× ${descName(heldStack.desc)} — click a slot to place it, right-click to place one, Esc to put it back`
-    : 'Click a slot to pick up a stack, click another to place or swap. Drag & drop works too. Right-click splits a stack in half.';
+    ? (heldDef && heldDef.kind === 'armor'
+        ? `Holding ${descName(heldStack.desc)} — drop it on the matching armor slot to equip it, Esc to put it back`
+        : `Holding ${heldStack.count}× ${descName(heldStack.desc)} — click a slot to place it, right-click to place one, Esc to put it back`)
+    : 'Click a slot to pick up a stack, click another to place or swap. Drag & drop works too. Right-click splits a stack in half — drag armor to the top row to equip it.';
 
   updateCursorGhost();
 
@@ -1953,6 +2052,39 @@ const bubblesEl = document.getElementById('bubbles');
 const flashEl = document.getElementById('damage-flash');
 const deathEl = document.getElementById('death-screen');
 const deathReasonEl = document.getElementById('death-reason');
+
+// HUD armor badge (Piece K4): declared here (null until assigned below) so
+// the early startup call to updateArmorReduction() can't hit a TDZ error —
+// renderArmorBadge() simply no-ops while it is null.
+let armorRowEl = null;
+
+function renderArmorBadge() {
+  if (!armorRowEl) return;
+  const pts = inventory.armorPointsTotal();
+  armorRowEl.classList.toggle('hidden', pts <= 0);
+  if (pts <= 0) { armorRowEl.innerHTML = ''; return; }
+  armorRowEl.innerHTML = '';
+  for (let a = 0; a < ARMOR_SLOT_TYPES.length; a++) {
+    const s = inventory.armor[a];
+    const icon = document.createElement('div');
+    if (s && s.desc.kind === 'item' && getItem(s.desc.key)) {
+      const def = getItem(s.desc.key);
+      icon.className = 'armor-icon';
+      icon.innerHTML = armorIconSVG(def.armorType, def.color);
+      icon.title = `${def.name} (+${def.armorPoints} armor)`;
+    } else {
+      icon.className = 'armor-icon empty';
+      icon.innerHTML = armorIconSVG(ARMOR_SLOT_TYPES[a], 0x555555);
+      icon.title = `No ${ARMOR_SLOT_NAMES[a].toLowerCase()} equipped`;
+    }
+    armorRowEl.appendChild(icon);
+  }
+}
+
+// Apply the armor reduction from the restored save and render the badge.
+// Runs once at startup, after every declaration it depends on exists.
+armorRowEl = document.getElementById('armor-row');
+updateArmorReduction();
 
 const HEART_COUNT = MAX_HEALTH / 2; // 10 hearts, 2 HP each
 

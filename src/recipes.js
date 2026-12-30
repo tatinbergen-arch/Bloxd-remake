@@ -38,6 +38,22 @@ export const RECIPES = [
   { name: 'Wooden Shovel', pattern: ['M', 'S', 'S'], key: { M: B(PLANKS),    S: I('stick') }, output: { ...I('wood_shovel'), count: 1 } },
   { name: 'Stone Shovel',  pattern: ['M', 'S', 'S'], key: { M: B(STONE),     S: I('stick') }, output: { ...I('stone_shovel'), count: 1 } },
   { name: 'Iron Shovel',   pattern: ['M', 'S', 'S'], key: { M: I('iron_ingot'), S: I('stick') }, output: { ...I('iron_shovel'), count: 1 } },
+
+  // --- Armor (Piece K4): Minecraft shapes, three tiers ----------------------
+  // Helmets: 3 across the top + 2 ear flaps. Chestplates: shoulders + full body.
+  // Leggings: waistband + two legs. Boots: two rows of one material each.
+  { name: 'Wooden Helmet',   pattern: ['MMM', 'M M'], key: { M: B(PLANKS) },      output: { ...I('wood_helmet'), count: 1 } },
+  { name: 'Stone Helmet',    pattern: ['MMM', 'M M'], key: { M: B(STONE) },       output: { ...I('stone_helmet'), count: 1 } },
+  { name: 'Iron Helmet',     pattern: ['MMM', 'M M'], key: { M: I('iron_ingot') },output: { ...I('iron_helmet'), count: 1 } },
+  { name: 'Wooden Chestplate', pattern: ['M M', 'MMM', 'MMM'], key: { M: B(PLANKS) },      output: { ...I('wood_chestplate'), count: 1 } },
+  { name: 'Stone Chestplate',  pattern: ['M M', 'MMM', 'MMM'], key: { M: B(STONE) },       output: { ...I('stone_chestplate'), count: 1 } },
+  { name: 'Iron Chestplate',   pattern: ['M M', 'MMM', 'MMM'], key: { M: I('iron_ingot') },output: { ...I('iron_chestplate'), count: 1 } },
+  { name: 'Wooden Leggings', pattern: ['MMM', 'M M', 'M M'], key: { M: B(PLANKS) },      output: { ...I('wood_leggings'), count: 1 } },
+  { name: 'Stone Leggings',  pattern: ['MMM', 'M M', 'M M'], key: { M: B(STONE) },       output: { ...I('stone_leggings'), count: 1 } },
+  { name: 'Iron Leggings',   pattern: ['MMM', 'M M', 'M M'], key: { M: I('iron_ingot') },output: { ...I('iron_leggings'), count: 1 } },
+  { name: 'Wooden Boots',    pattern: ['M M', 'M M'], key: { M: B(PLANKS) },      output: { ...I('wood_boots'), count: 1 } },
+  { name: 'Stone Boots',     pattern: ['M M', 'M M'], key: { M: B(STONE) },       output: { ...I('stone_boots'), count: 1 } },
+  { name: 'Iron Boots',      pattern: ['M M', 'M M'], key: { M: I('iron_ingot') },output: { ...I('iron_boots'), count: 1 } },
 ];
 
 // Does `recipe`'s pattern match the grid when anchored at (ox, oy)?

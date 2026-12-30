@@ -25,6 +25,11 @@ export class Health {
     // Creative mode sets this: no damage source can hurt the player
     // (falls, drowning, anything added later).
     this.invulnerable = false;
+    // Armor damage reduction (Piece K4): 0..1, subtracted from incoming
+    // damage. main.js recomputes it from the equipped armor slots
+    // (points × 5%, capped at 80%) whenever equipment changes or a save
+    // loads — it is derived state, so it is not serialized.
+    this.armorReduction = 0;
     // Callbacks (set by main.js):
     this.onDamage = null; // (amount, source) => void
     this.onDeath = null;  // (source) => void
@@ -33,7 +38,11 @@ export class Health {
 
   damage(amount, source = 'generic') {
     if (this.dead || this.invulnerable || !(amount > 0)) return;
-    this.hp = Math.max(0, this.hp - amount);
+    // Armor (Piece K4) soaks a fraction of the hit; a fully-absorbed hit
+    // does nothing at all (no regen interrupt, no flash).
+    const reduced = amount * (1 - this.armorReduction);
+    if (reduced <= 0) return;
+    this.hp = Math.max(0, this.hp - reduced);
     this._regenTimer = 0; // damage interrupts regeneration
     if (this.onDamage) this.onDamage(amount, source);
     if (this.hp <= 0 && !this.dead) {
