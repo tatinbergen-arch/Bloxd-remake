@@ -325,6 +325,7 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get playerNames() { return playerNames; },
   get displayName() { return displayName; },
   get waterTime() { return waterTime.value; },
+  get windTime() { return windTime.value; },
   get state() { return state; },
   place: (t) => placeBlock(t), // test hook: place at an explicit target
   save: doSave,
