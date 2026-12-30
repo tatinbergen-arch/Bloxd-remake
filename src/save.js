@@ -7,12 +7,17 @@
 // ---------------------------------------------------------------------------
 
 import { worldSaveKey } from './worlds.js';
+import { Inventory } from './inventory.js';
 
-// Version 2: world generation v2 (biomes, caves, ores). Saves from the old
-// generator are rejected by loadSave so terrain and saved edits stay compatible.
-const SAVE_VERSION = 2;
+// Version 3: slot-based inventory (Piece K1) — the save carries `slots` +
+// `armor` packs instead of the old count/order/items model. Version 2 saves
+// (world generation v2: biomes, caves, ores) are migrated on load by
+// migrateV2ToV3 so existing worlds keep their inventory. Older generator
+// versions are still rejected so terrain and saved edits stay compatible.
+const SAVE_VERSION = 3;
 
 export function saveGame(world, player, selectedIndex, inventory, health, worldId, selTool) {
+  const invData = inventory ? inventory.serialize() : { slots: [], armor: [] };
   const data = {
     version: SAVE_VERSION,
     savedAt: Date.now(),
@@ -26,13 +31,12 @@ export function saveGame(world, player, selectedIndex, inventory, health, worldI
       pitch: player.pitch,
     },
     selectedIndex,
-    inventory: inventory ? inventory.serialize() : [],
-    // Slot-grid order (list of block ids, one per grid slot). Optional on
-    // load: saves from before the slot grid existed migrate to name-sorted.
-    invOrder: inventory && inventory.serializeOrder ? inventory.serializeOrder() : [],
-    // Items (tools & materials) + the tool selected on the belt (Piece G).
-    // Optional on load: saves from before tools existed simply have none.
-    invItems: inventory && inventory.serializeItems ? inventory.serializeItems() : [],
+    // Slot-based inventory (Piece K1): each non-null slot is [index, desc,
+    // count]. `armor` is reserved for the armor system (K4) — empty for now.
+    slots: invData.slots,
+    armor: invData.armor,
+    // The tool selected on the belt (Piece G). Kept through K1 (the belt
+    // still exists); K3 removes the belt and this field.
     selTool: selTool || null,
     health: health ? health.serialize() : null,
   };
@@ -41,15 +45,33 @@ export function saveGame(world, player, selectedIndex, inventory, health, worldI
 }
 
 // Returns the parsed save for the given world, or null if there is none /
-// it is unreadable / it belongs to a different generator version.
+// it is unreadable / it belongs to an incompatible generator version. v2
+// saves are migrated to v3 in memory (the stored save is upgraded on the
+// next saveGame).
 export function loadSave(worldId) {
   try {
     const raw = localStorage.getItem(worldSaveKey(worldId));
     if (!raw) return null;
     const data = JSON.parse(raw);
-    if (!data || data.version !== SAVE_VERSION) return null;
+    if (!data) return null;
+    if (data.version === 2) return migrateV2ToV3(data);
+    if (data.version !== SAVE_VERSION) return null;
     return data;
   } catch {
     return null; // corrupted or unavailable storage — start a fresh world
   }
+}
+
+// v2 (count model: `inventory` + `invOrder` + `invItems`) → v3 (slot model).
+// Rebuild the inventory into slots and drop the v2-only fields. selTool is
+// kept (the tool belt still exists in K1).
+function migrateV2ToV3(data) {
+  const inv = Inventory.migrateFromV2(data.inventory, data.invOrder, data.invItems);
+  const pack = inv.serialize();
+  return {
+    ...data,
+    version: SAVE_VERSION,
+    slots: pack.slots,
+    armor: pack.armor,
+  };
 }

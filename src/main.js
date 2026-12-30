@@ -18,7 +18,7 @@ import { settings, loadSettings, saveSettings } from './settings.js';
 import { Network } from './network.js';
 import { AudioEngine } from './audio.js';
 import { Physics } from './physics.js';
-import { Inventory, isCollectible } from './inventory.js';
+import { Inventory, isCollectible, descName } from './inventory.js';
 import { matchRecipe } from './recipes.js';
 import { getItem, isToolKey, TOOL_KEYS, TIERS, ITEMS, itemIconSVG, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
@@ -403,7 +403,7 @@ let blockNameTimeout = null;
 // order — Minecraft-style. Empty slots stay empty until you mine/craft more.
 function hotbarEntries() {
   if (gameMode === 'creative') return placeableBlocks;
-  return inventory.orderedEntries().filter((e) => e.count > 0).map((e) => e.id);
+  return inventory.ownedBlockIds();
 }
 
 function selectedBlockId() {
@@ -558,19 +558,15 @@ if (save && save.seed === world.seed) {
 // Inventory: blocks collected by mining, persisted with the save.
 // ---------------------------------------------------------------------------
 const inventory = new Inventory();
-if (save && save.seed === world.seed && save.inventory) {
-  const restored = Inventory.deserialize(save.inventory);
-  for (const [id, n] of restored.counts) inventory.counts.set(id, n);
+// Slot-based inventory (Piece K1). loadSave migrates v2 saves to the v3 slot
+// format, so `save.slots` / `save.armor` are present for a matching seed.
+if (save && save.seed === world.seed) {
+  const restored = Inventory.deserialize(save);
+  inventory.slots = restored.slots;
+  inventory.armor = restored.armor;
 }
-// Slot-grid order: restore the saved arrangement; saves from before the
-// slot grid existed (no invOrder) migrate to a name-sorted order.
-inventory.setOrder(save && save.seed === world.seed ? save.invOrder : []);
-// Items (tools & materials) + the selected tool (Piece G). Saves from before
-// tools existed simply have none — everything stays empty / hands.
-if (save && save.seed === world.seed && save.invItems) {
-  const restoredItems = Inventory.deserializeItems(save.invItems);
-  for (const [k, n] of restoredItems) inventory.items.set(k, n);
-}
+// The selected tool (Piece G belt — removed in K3). Saves from before tools
+// existed simply have none — everything stays empty / hands.
 if (save && save.seed === world.seed && save.selTool && isToolKey(save.selTool)) {
   if (gameMode === 'creative' || inventory.itemGet(save.selTool) > 0) {
     selectedToolKey = save.selTool;
@@ -957,7 +953,13 @@ function updateBreaking(dt) {
   if (breaking.progress >= 1) {
     world.setBlock(breaking.x, breaking.y, breaking.z, AIR, true); // record: player edit
     network.sendEdit(breaking.x, breaking.y, breaking.z, AIR);
-    if (isCollectible(id)) { inventory.add(id); renderHotbar(); } // mining collects the block
+    if (isCollectible(id)) {
+      // Mining collects the block into a slot. If the inventory is completely
+      // full the item is lost (with a toast) — Piece K1 decision.
+      const added = inventory.add(id);
+      if (added < 1) showToast(`Inventory full — ${getBlock(id).name} lost`);
+      renderHotbar();
+    }
     particles.burst(breaking.x, breaking.y, breaking.z, getBlock(id).color);
     audio.breakBlock(id);
     cancelBreaking();
@@ -1464,10 +1466,10 @@ const craftOutputEl = document.getElementById('craft-output');
 const craftHintEl = document.getElementById('craft-hint');
 const craftPickerEl = document.getElementById('craft-picker');
 
-// Slot-grid interaction state: the block id currently "held" for a swap.
+// Slot-grid interaction state: the slot index currently "held" for a swap.
 // null = nothing held. Clicking a slot picks it up; clicking another slot
-// swaps their positions; clicking the held slot again (or Esc) cancels.
-let pickedId = null;
+// swaps their contents; clicking the held slot again (or Esc) cancels.
+let pickedSlot = null;
 
 function swatchFor(def) {
   const sw = document.createElement('div');
@@ -1476,25 +1478,25 @@ function swatchFor(def) {
   return sw;
 }
 
-function onInvSlotClick(id) {
-  if (pickedId === null) {
-    if (inventory.get(id) <= 0) return; // empty slot — nothing to pick up
-    pickedId = id;
+function onInvSlotClick(slotIndex) {
+  if (pickedSlot === null) {
+    if (!inventory.slots[slotIndex]) return; // empty slot — nothing to pick up
+    pickedSlot = slotIndex;
     renderInventory();
     return;
   }
-  if (pickedId === id) { // clicked the held slot again: put it down
-    pickedId = null;
+  if (pickedSlot === slotIndex) { // clicked the held slot again: put it down
+    pickedSlot = null;
     renderInventory();
     return;
   }
-  // Swap the two slots' positions and persist the new arrangement.
-  if (inventory.swapSlots(pickedId, id)) {
+  // Swap the two slots' contents and persist the new arrangement.
+  if (inventory.swapSlots(pickedSlot, slotIndex)) {
     audio.uiClick();
     doSave(false);
     renderHotbar(); // the survival hotbar follows the inventory's slot order
   }
-  pickedId = null;
+  pickedSlot = null;
   renderInventory();
 }
 
@@ -1529,10 +1531,8 @@ function craftPickerIngredients() {
     for (const id of placeableBlocks) list.push({ kind: 'block', id });
     for (const key of Object.keys(ITEMS)) list.push({ kind: 'item', key });
   } else {
-    for (const { id, count } of inventory.orderedEntries()) {
-      if (count > 0) list.push({ kind: 'block', id });
-    }
-    for (const key of inventory.ownedItems()) list.push({ kind: 'item', key });
+    // Survival: what you own (unique descs, in slot order).
+    for (const desc of inventory.ownedDescs()) list.push(desc);
   }
   return list;
 }
@@ -1701,72 +1701,75 @@ function renderCrafting() {
 
 function renderInventory() {
   // Summary line: distinct types + total blocks collected.
-  let total = 0;
-  for (const n of inventory.counts.values()) total += n;
-  invSummaryEl.textContent = `${inventory.distinctTypes()} types · ${total} blocks`;
+  invSummaryEl.textContent = `${inventory.distinctTypes()} types · ${inventory.totalBlocks()} blocks`;
 
-  // Slot grid: one cell per block you actually own (count > 0), in the
-  // player's slot order — Minecraft-style. Blocks you don't have don't
-  // appear at all; their slot position is still remembered in the order,
-  // so mining them again puts them back where they were. Click a slot to
-  // pick it up, click another to swap places.
+  // Slot grid: one cell per block slot you own, in slot order — the blocks
+  // and items share the same 36-slot array now (Piece K1), so the E-menu
+  // lists block slots here and item slots below. Click a slot to pick it
+  // up, click another to swap their contents.
   invGridEl.innerHTML = '';
-  const entries = inventory.orderedEntries().filter((e) => e.count > 0);
-  if (entries.length === 0) {
+  let blockSlots = 0;
+  for (let i = 0; i < inventory.slots.length; i++) {
+    const s = inventory.slots[i];
+    if (!s || s.desc.kind !== 'block') continue;
+    blockSlots++;
+    const def = getBlock(s.desc.id);
+    const slot = document.createElement('div');
+    slot.className = 'inv-slot' + (pickedSlot === i ? ' picked' : '');
+    slot.title = `${def.name}: ${s.count}`;
+    const countEl = document.createElement('div');
+    countEl.className = 'count';
+    countEl.textContent = String(s.count); // plain number, Minecraft-style
+    slot.append(swatchFor(def), countEl);
+    slot.addEventListener('click', () => onInvSlotClick(i));
+    invGridEl.appendChild(slot);
+  }
+  if (blockSlots === 0) {
     const empty = document.createElement('div');
     empty.className = 'inv-empty';
     empty.textContent = 'Nothing collected yet — mine some blocks!';
     invGridEl.appendChild(empty);
-  } else {
-    for (const { id, count } of entries) {
-      const def = getBlock(id);
-      const slot = document.createElement('div');
-      slot.className = 'inv-slot' + (pickedId === id ? ' picked' : '');
-      slot.title = `${def.name}: ${count}`;
-      const countEl = document.createElement('div');
-      countEl.className = 'count';
-      countEl.textContent = String(count); // plain number, Minecraft-style
-      slot.append(swatchFor(def), countEl);
-      slot.addEventListener('click', () => onInvSlotClick(id));
-      invGridEl.appendChild(slot);
-    }
   }
 
   // Hint line: tells the player what a click will do right now.
-  invHintEl.textContent = pickedId !== null
-    ? `Picked up ${getBlock(pickedId).name} — click another slot to swap, click it again (or Esc) to cancel`
+  const pickedStack = pickedSlot !== null ? inventory.slots[pickedSlot] : null;
+  invHintEl.textContent = pickedStack
+    ? `Picked up ${descName(pickedStack.desc)} — click another slot to swap, click it again (or Esc) to cancel`
     : 'Click a slot to pick it up, then click another slot to swap their places.';
 
-  // Items & Tools: everything you own that isn't a block (Piece G). Tools
+  // Items & Tools: every item slot you own (Piece G tools + materials). Tools
   // can be selected right here — same as clicking them on the tool belt.
   invItemsEl.innerHTML = '';
-  const ownedItems = inventory.ownedItems();
-  if (ownedItems.length === 0) {
+  let itemSlots = 0;
+  for (let i = 0; i < inventory.slots.length; i++) {
+    const s = inventory.slots[i];
+    if (!s || s.desc.kind !== 'item') continue;
+    itemSlots++;
+    const key = s.desc.key;
+    const def = getItem(key);
+    const isTool = isToolKey(key);
+    const slot = document.createElement('div');
+    slot.className = 'inv-slot' + (isTool && selectedToolKey === key ? ' picked' : '');
+    slot.title = `${def.name}: ${s.count}` + (isTool ? ' — click to select for mining' : '');
+    slot.insertAdjacentHTML('beforeend', itemIconSVG(key));
+    const countEl = document.createElement('div');
+    countEl.className = 'count';
+    countEl.textContent = String(s.count);
+    slot.appendChild(countEl);
+    if (isTool) {
+      slot.addEventListener('click', () => {
+        selectTool(selectedToolKey === key ? null : key);
+        audio.uiClick();
+        renderInventory();
+      });
+    }
+    invItemsEl.appendChild(slot);
+  }
+  if (itemSlots === 0) {
     const empty = document.createElement('div');
     empty.className = 'inv-empty';
     empty.textContent = 'No items yet — craft some tools!';
     invItemsEl.appendChild(empty);
-  } else {
-    for (const key of ownedItems) {
-      const def = getItem(key);
-      const slot = document.createElement('div');
-      const isTool = isToolKey(key);
-      slot.className = 'inv-slot' + (isTool && selectedToolKey === key ? ' picked' : '');
-      slot.title = `${def.name}: ${inventory.itemGet(key)}` + (isTool ? ' — click to select for mining' : '');
-      slot.insertAdjacentHTML('beforeend', itemIconSVG(key));
-      const countEl = document.createElement('div');
-      countEl.className = 'count';
-      countEl.textContent = String(inventory.itemGet(key));
-      slot.appendChild(countEl);
-      if (isTool) {
-        slot.addEventListener('click', () => {
-          selectTool(selectedToolKey === key ? null : key);
-          audio.uiClick();
-          renderInventory();
-        });
-      }
-      invItemsEl.appendChild(slot);
-    }
   }
 
   // The 3×3 crafting grid + output + hint (see renderCrafting above).
@@ -1776,7 +1779,7 @@ function renderInventory() {
 function openInventory() {
   if (state !== 'playing') return;
   inventoryOpen = true;
-  pickedId = null; // never reopen with a slot "held"
+  pickedSlot = null; // never reopen with a slot "held"
   closeCraftPicker(); // never reopen with the ingredient picker open
   renderInventory();
   setState('paused');
@@ -1805,7 +1808,7 @@ craftOutputEl.addEventListener('click', () => {
 // Tidy button: sort the slot grid alphabetically by block name.
 document.getElementById('btn-inv-sort').addEventListener('click', () => {
   inventory.sortByName();
-  pickedId = null;
+  pickedSlot = null;
   audio.uiClick();
   doSave(false); // persist the new arrangement
   renderHotbar(); // the survival hotbar follows the inventory's slot order
@@ -1910,7 +1913,7 @@ window.addEventListener('keydown', (e) => {
   else if (state === 'paused') {
     if (inventoryOpen) {
       if (craftPickerCell !== null) closeCraftPicker(); // cancel ingredient picking
-      else if (pickedId !== null) { pickedId = null; renderInventory(); } // cancel pick-up
+      else if (pickedSlot !== null) { pickedSlot = null; renderInventory(); } // cancel pick-up
       else closeInventory();
     } else resumeGame();
   }
