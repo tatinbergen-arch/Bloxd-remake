@@ -30,6 +30,10 @@ const HANDLE = '#7a5230'; // wooden handle colour for every tool
 export const ITEMS = {
   stick:         { key: 'stick',         name: 'Stick',         kind: 'material', color: 0x8a5a33 },
   iron_ingot:    { key: 'iron_ingot',    name: 'Iron Ingot',    kind: 'material', color: 0xd8d8e0 },
+  // Krag drops (Piece M1): crafting materials from the hostile night beast.
+  // Hide feeds gear recipes; claws feed the (later) boss summon.
+  krag_hide:     { key: 'krag_hide',     name: 'Krag Hide',     kind: 'material', color: 0x4a4160 },
+  krag_claw:     { key: 'krag_claw',     name: 'Krag Claw',     kind: 'material', color: 0x9a93a8 },
   wood_pickaxe:  { key: 'wood_pickaxe',  name: 'Wooden Pickaxe', kind: 'tool', type: 'pickaxe', tier: 1, color: TIER_COLORS[1] },
   stone_pickaxe: { key: 'stone_pickaxe', name: 'Stone Pickaxe',  kind: 'tool', type: 'pickaxe', tier: 2, color: TIER_COLORS[2] },
   iron_pickaxe:  { key: 'iron_pickaxe',  name: 'Iron Pickaxe',   kind: 'tool', type: 'pickaxe', tier: 3, color: TIER_COLORS[3] },
@@ -121,6 +125,21 @@ function materialSVG(key) {
   if (key === 'stick') {
     return '<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
       + '<polygon points="4.5,13.5 6.5,14.5 11.5,2.5 9.5,1.5" fill="#8a5a33"/></svg>';
+  }
+  if (key === 'krag_hide') {
+    // Tattered hide: a jagged-edged dark violet swatch with lighter streaks.
+    return '<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+      + '<path d="M3 2 L6 3.5 L8 2 L10.5 3.5 L13 2 L12.5 6 L13.5 8 L12.5 10 L13 14 L10 12.5 L8 14 L5.5 12.5 L3 14 L3.5 10 L2.5 8 L3.5 6 Z" fill="#4a4160"/>'
+      + '<path d="M6 4 L6.8 4 L6.4 12 L5.6 12 Z" fill="#6a5f85"/>'
+      + '<path d="M9.5 4.5 L10.3 4.5 L10 11.5 L9.2 11.5 Z" fill="#6a5f85"/>'
+      + '</svg>';
+  }
+  if (key === 'krag_claw') {
+    // Curved claw: a tapered pale hook with a bright edge.
+    return '<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+      + '<path d="M4 13 Q3 7 8 3 Q10 1.8 12 2.5 Q9 4 7.5 7 Q6.5 9.5 7 12.5 Q5.5 13.5 4 13 Z" fill="#9a93a8"/>'
+      + '<path d="M8 3 Q10 1.8 12 2.5 Q10.5 3.2 9.3 4.6 Z" fill="#c5bfd2"/>'
+      + '</svg>';
   }
   // iron_ingot: two-tone trapezoid (top face lighter).
   return '<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'

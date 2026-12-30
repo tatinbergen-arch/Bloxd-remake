@@ -16,6 +16,10 @@ export class Player {
     // position = feet of the player
     this.position = new THREE.Vector3(0.5, 40, 0.5);
     this.velocity = new THREE.Vector3();
+    // External shoves (Piece M1: a Krag's claws). Added on top of movement
+    // input in _applyInput and decayed each frame — movement input alone
+    // overwrites velocity.x/z, so knockback needs its own channel.
+    this.knockback = new THREE.Vector3();
     this.yaw = 0;
     this.pitch = 0;
     this.onGround = false;
@@ -155,8 +159,18 @@ export class Player {
     best = best || wetFallback || { x: cx, y: WATER_LEVEL + 2, z: cz };
     this.position.set(best.x + 0.5, best.y + 1, best.z + 0.5);
     this.velocity.set(0, 0, 0);
+    this.knockback.set(0, 0, 0);
     this.resetFall();
     return best;
+  }
+
+  // External shove (Piece M1: a Krag's claws). Adds a decaying horizontal
+  // impulse on top of movement input, plus a small vertical pop. dirX/dirZ
+  // point AWAY from the attacker.
+  knockbackFrom(dirX, dirZ, strength = 4.5, lift = 3.2) {
+    this.knockback.x += dirX * strength;
+    this.knockback.z += dirZ * strength;
+    this.velocity.y = Math.max(this.velocity.y, lift);
   }
 
   // Reset fall tracking (after teleporting / restoring a saved position) so a
@@ -187,8 +201,14 @@ export class Player {
     wish.addScaledVector(right, moveX);
     if (wish.lengthSq() > 0) wish.normalize();
 
-    this.velocity.x = wish.x * this.speed;
-    this.velocity.z = wish.z * this.speed;
+    this.velocity.x = wish.x * this.speed + this.knockback.x;
+    this.velocity.z = wish.z * this.speed + this.knockback.z;
+    // Decay external shoves (Piece M1) so a Krag hit nudges you, not drags you.
+    const kbDecay = Math.max(0, 1 - dt * 6);
+    this.knockback.x *= kbDecay;
+    this.knockback.z *= kbDecay;
+    if (Math.abs(this.knockback.x) < 0.01) this.knockback.x = 0;
+    if (Math.abs(this.knockback.z) < 0.01) this.knockback.z = 0;
 
     // Gravity + jump
     this.velocity.y -= GRAVITY * dt;

@@ -1,6 +1,9 @@
 // ---------------------------------------------------------------------------
-// Mobs & creatures: the "Blop" — a small passive blocky creature that wanders
-// the grassy surface during the day.
+// Mobs & creatures: the passive "Blop" (a small blocky creature that wanders
+// the grassy surface during the day) and — since Piece M1 — the hostile
+// "Krag" (see krags.js: a darkness-hunting melee beast that spawns on the
+// night surface and in unlit caves). This file owns the shared MobManager:
+// spawning, the per-frame update loop, attack raycasts and damage.
 //
 // Each Blop is a rigged box creature: a spotted-fur body with countershading
 // (dark back, light belly), a head with ears and a face drawn ONLY on its
@@ -19,6 +22,9 @@
 import * as THREE from 'three';
 import { AIR, WATER, BEDROCK, isSolid, isPlant } from './blocks.js';
 import { WORLD_HEIGHT } from './world.js';
+import {
+  Krag, MAX_KRAG, KRAG_SPAWN_INTERVAL, KRAG_NIGHT_THRESHOLD, KRAG_ATTACK_CD,
+} from './krags.js';
 
 const MAX_MOBS = 6;
 const SPAWN_INTERVAL = 4;    // seconds between spawn attempts
@@ -157,6 +163,7 @@ function rayAABB(o, d, min, max) {
 
 export class Mob {
   constructor(x, y, z, rnd) {
+    this.kind = 'blop';
     this.position = new THREE.Vector3(x, y, z); // feet
     this.velocity = new THREE.Vector3();
     this.yaw = rnd() * Math.PI * 2;
@@ -489,6 +496,14 @@ export class MobManager {
     this.mobs = [];
     this.spawnT = 2; // first attempt comes quickly
     this._rnd = mulberry32(Date.now() & 0xffff);
+
+    // Hostile mobs (Piece M1): the Krag. main.js sets `hostileMobs = false`
+    // in creative worlds (creative is peaceful — no Krags at all).
+    this.hostileMobs = true;
+    this.kragSpawnT = 4; // first Krag attempt comes a little after start
+    // Callbacks (set by main.js):
+    this.onPlayerMelee = null; // (krag) => void — damage + knock back the player
+    this.onMobDeath = null;    // (mob) => void — roll drops (Krag hide/claw)
   }
 
   get count() { return this.mobs.length; }
@@ -501,8 +516,25 @@ export class MobManager {
       if (daylight > 0.45 && this.mobs.length < MAX_MOBS) this.spawnOne(playerPos);
     }
 
+    // Krag spawning (Piece M1): night surface + unlit caves, capped separately.
+    if (this.hostileMobs) {
+      this.kragSpawnT -= dt;
+      if (this.kragSpawnT <= 0) {
+        this.kragSpawnT = KRAG_SPAWN_INTERVAL;
+        let krags = 0;
+        for (const m of this.mobs) if (m.kind === 'krag') krags++;
+        if (krags < MAX_KRAG) this.spawnKrag(playerPos, daylight);
+      }
+    }
+
     for (const mob of [...this.mobs]) {
       mob.update(dt, this.world, playerPos);
+      // Krag melee: in reach + off cooldown + aggroed -> hit the player.
+      if (mob.kind === 'krag' && mob.wantsMelee(playerPos)) {
+        mob.attackT = KRAG_ATTACK_CD;
+        mob.attackAnimT = 0.35;
+        if (this.onPlayerMelee) this.onPlayerMelee(mob);
+      }
       const far = Math.hypot(
         mob.position.x - playerPos.x, mob.position.z - playerPos.z) > DESPAWN_RADIUS;
       if (mob.remove || far) {
@@ -541,6 +573,60 @@ export class MobManager {
     return null;
   }
 
+  // Try to place one Krag near the player (Piece M1). Two routes:
+  //   1) night surface — natural ground 14-28 blocks out, never on a
+  //      torch-lit spot (block light >= 8 blocks the spawn);
+  //   2) unlit cave pocket — any time of day, truly dark air pocket
+  //      (getLight <= 1: no skylight, no torch light).
+  spawnKrag(playerPos, daylight) {
+    if (daylight < KRAG_NIGHT_THRESHOLD) {
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const ang = this._rnd() * Math.PI * 2;
+        const rad = 14 + this._rnd() * 14;
+        const x = Math.floor(playerPos.x + Math.cos(ang) * rad);
+        const z = Math.floor(playerPos.z + Math.sin(ang) * rad);
+
+        // Topmost solid block in the column.
+        let y = -1;
+        for (let sy = WORLD_HEIGHT - 2; sy > 1; sy--) {
+          if (isSolid(this.world.getBlock(x, sy, z))) { y = sy; break; }
+        }
+        if (y < 0) continue;
+        const surface = this.world.getBlock(x, y, z);
+        if (surface === BEDROCK || surface === WATER || isPlant(surface)) continue;
+        // Needs two blocks of headroom.
+        if (this.world.getBlock(x, y + 1, z) !== AIR || this.world.getBlock(x, y + 2, z) !== AIR) continue;
+        // Torch-lit spot: no spawn (light is the keep-out).
+        if (this.world.getBlockLight(x, y + 1, z) >= 8) continue;
+
+        return this._placeKrag(x + 0.5, y + 1, z + 0.5);
+      }
+    }
+    // Unlit cave pocket: sample dark air pockets with a solid floor.
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const rad = 10 + this._rnd() * 18;
+      const x = Math.floor(playerPos.x + Math.cos(ang) * rad);
+      const z = Math.floor(playerPos.z + Math.sin(ang) * rad);
+      const y = 3 + Math.floor(this._rnd() * 30); // cave band
+      if (this.world.getBlock(x, y, z) !== AIR) continue;
+      if (!isSolid(this.world.getBlock(x, y - 1, z))) continue;
+      if (this.world.getBlock(x, y + 1, z) !== AIR) continue;
+      if (this.world.getLight(x, y, z) > 1) continue; // must be unlit
+      return this._placeKrag(x + 0.5, y + 1, z + 0.5);
+    }
+    return null;
+  }
+
+  _placeKrag(x, y, z) {
+    const krag = new Krag(x, y, z, this._rnd);
+    this.scene.add(krag.group);
+    this.mobs.push(krag);
+    this.particles.burst(x, y + 0.8, z, krag.colorHex, 12);
+    if (this.audio) this.audio.kragVoice();
+    return krag;
+  }
+
   // Raycast against mob hitboxes; returns the closest mob hit, or null.
   attackRay(origin, direction, maxDist = 4) {
     let best = null, bestT = Infinity;
@@ -554,13 +640,17 @@ export class MobManager {
   // Apply damage to a mob (called by main.js when the player hits one).
   hurt(mob, damage, dirX, dirZ) {
     mob.hurt(damage, dirX, dirZ);
-    if (this.audio) this.audio.mobVoice(mob.remove);
+    if (this.audio) {
+      if (mob.kind === 'krag') this.audio.kragVoice(mob.remove);
+      else this.audio.mobVoice(mob.remove);
+    }
     if (mob.remove) {
       this.particles.burst(
         mob.position.x, mob.position.y + 0.5, mob.position.z, mob.colorHex, 18);
       this.scene.remove(mob.group);
       const i = this.mobs.indexOf(mob);
       if (i >= 0) this.mobs.splice(i, 1);
+      if (this.onMobDeath) this.onMobDeath(mob);
     }
   }
 }

@@ -245,6 +245,21 @@ export class AudioEngine {
     }
   }
 
+  // Krag voice (Piece M1): a low, ragged growl — a detuned sawtooth drone
+  // under a filtered-noise rasp. `pop` = the death rasp (short, descending).
+  kragVoice(pop = false) {
+    const ctx = this._ensureCtx(); if (!ctx) return;
+    const t = ctx.currentTime;
+    if (pop) {
+      this._toneHit(ctx, t, { dur: 0.16, type: 'sawtooth', freq: 160, freqTo: 45, peak: 0.16 });
+      this._noiseHit(ctx, t, { dur: 0.22, filterType: 'lowpass', freq: 500, freqTo: 100, q: 0.7, peak: 0.13 });
+    } else {
+      const f = 80 + Math.random() * 45;
+      this._toneHit(ctx, t, { dur: 0.3, type: 'sawtooth', freq: f, freqTo: f * 0.65, peak: 0.11 });
+      this._noiseHit(ctx, t + 0.06, { dur: 0.24, filterType: 'lowpass', freq: 340, freqTo: 140, q: 0.9, peak: 0.09 });
+    }
+  }
+
   // Taking damage: a low thud with a short grunt-like blip on top.
   hurt() {
     const ctx = this._ensureCtx(); if (!ctx) return;

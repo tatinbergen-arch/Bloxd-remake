@@ -24,6 +24,7 @@ import { matchRecipe } from './recipes.js';
 import { getItem, TIERS, ITEMS, itemIconSVG, armorIconSVG, ARMOR_SLOT_TYPES, ARMOR_SLOT_NAMES, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
 import { MobManager } from './mobs.js';
+import { KRAG_MELEE_DAMAGE } from './krags.js';
 // J3: Post-processing for bloom effect.
 import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
@@ -823,6 +824,39 @@ const particles = new ParticleBurst(scene);
 // ---------------------------------------------------------------------------
 const mobManager = new MobManager(scene, world, particles, audio);
 let lastDaylight = 1; // refreshed each frame from the sky system
+
+// --- Hostile mobs (Piece M1): the Krag ---------------------------------------
+// Creative worlds are peaceful: no Krags spawn at all.
+mobManager.hostileMobs = gameMode === 'survival';
+
+// Krag melee: damage the player + shove them away, with brief i-frames so a
+// pack can't burst you down in a single frame. health.damage() already drives
+// the hurt sound, red flash and hearts (health.onDamage below).
+let lastKragHitT = -10;
+mobManager.onPlayerMelee = (krag) => {
+  const now = performance.now() * 0.001;
+  if (now - lastKragHitT < 0.6) return; // i-frames
+  lastKragHitT = now;
+  health.damage(KRAG_MELEE_DAMAGE, 'krag');
+  const dx = player.position.x - krag.position.x;
+  const dz = player.position.z - krag.position.z;
+  const len = Math.hypot(dx, dz) || 1;
+  player.knockbackFrom(dx / len, dz / len);
+};
+
+// Krag drops: hide (1-2, always) + claw (40%). Straight into the inventory —
+// there are no world item entities; mining and kills alike feed the slots.
+mobManager.onMobDeath = (mob) => {
+  if (mob.kind !== 'krag') return;
+  const wants = 1 + (Math.random() < 0.5 ? 1 : 0);
+  const got = inventory.itemAdd('krag_hide', wants);
+  let msg = got > 0 ? `+${got} Krag Hide` : 'Inventory full — Krag hide lost';
+  if (Math.random() < 0.4 && inventory.itemAdd('krag_claw', 1) > 0) {
+    msg += ' · +1 Krag Claw';
+  }
+  showToast(msg);
+  renderHotbar();
+};
 
 let breaking = null; // { x, y, z, progress } while LMB is held on a block
 let lmbDown = false;
@@ -2266,6 +2300,7 @@ function flashDamage() {
 const DEATH_REASONS = {
   fall: 'You hit the ground too hard.',
   drown: 'You drowned.',
+  krag: 'You were torn apart by a Krag.',
   generic: 'You died.',
 };
 
