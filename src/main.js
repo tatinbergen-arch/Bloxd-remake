@@ -23,6 +23,10 @@ import { matchRecipe } from './recipes.js';
 import { getItem, isToolKey, TOOL_KEYS, TIERS, ITEMS, itemIconSVG, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
 import { MobManager } from './mobs.js';
+// J3: Post-processing for bloom effect.
+import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from '../vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
 // NOTE: guns are SHELVED — src/guns.js (and the gun sounds in audio.js) stay
 // on disk, dormant and unimported, so they can be rewired later.
@@ -101,6 +105,20 @@ for (let i = 0; i < TORCH_LIGHT_COUNT; i++) {
 // Sky dome, sun/moon, stars and drifting clouds (follow the camera every
 // frame and drive the day/night lighting).
 const skySystem = createSky(scene, { hemi, sun });
+
+// J3: Post-processing for bloom effect — makes bright lights (torches, sun)
+// glow softly. Threshold controls which pixels bloom, strength controls
+// intensity, radius controls the blur size.
+const composer = new EffectComposer(renderer);
+const renderPass = new RenderPass(scene, camera);
+composer.addPass(renderPass);
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.5,  // strength — bloom intensity
+  0.4,  // radius — blur radius
+  0.85  // threshold — luminance threshold for bloom
+);
+composer.addPass(bloomPass);
 
 // ---------------------------------------------------------------------------
 // World — created from the active entry in the world registry (worlds.js).
@@ -1969,7 +1987,7 @@ function animate() {
   if (state === 'menu') {
     renderer.render(diorama.scene, diorama.camera);
   } else {
-    renderer.render(scene, camera);
+    composer.render(); // J3: use EffectComposer for bloom post-processing
   }
 
   // FPS + position readout
@@ -1993,4 +2011,5 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   diorama.setAspect(window.innerWidth / window.innerHeight);
   renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight); // J3: keep bloom in sync
 });
