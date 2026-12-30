@@ -22,10 +22,11 @@ exact next task.
 > style 3×3 shaped crafting grid (14 recipes), tool speed multipliers and
 > ore tier gating, the Blop mob makeover, auto step-up + streak mining, ACES
 > filmic tone mapping plus smooth per-corner lighting, sun shadow maps +
-> flickering torch point lights, bloom post-processing, and — new in this
-> session — server.js security hardening (path allowlist + security headers).
-> The repo is pushed to GitHub and deployed on Render (live). **Next task: J4
-> water/wind flourishes** (section 7, realistic-lighting track step 4).
+> flickering torch point lights, bloom post-processing, server.js security
+> hardening (path allowlist + security headers), and water/wind shader
+> flourishes (J4). **The realistic-lighting track (J1–J4) is COMPLETE.**
+> The repo is pushed to GitHub and deployed on Render (live). **Next task:
+> await user direction** (backlog in section 7).
 
 ---
 
@@ -543,10 +544,12 @@ tiers + crafting), **Piece H** (Blop makeover), **Piece I** (auto step-up +
 streak mining), **Piece J1** (tone mapping + smooth lighting), and **hosting
 prep** (repo on GitHub, Render service live).
 
-**CURRENT TASK: J4 — water/wind flourishes** (realistic-lighting track step
-4). Piece J3 (bloom post-processing) is **COMPLETE, VERIFIED, PUSHED and
-LIVE** (Dec 30, commit `fda3d09`). Continue the J-track: **J4** water
-fresnel/depth tint + wind sway on leaves (section 7).
+**CURRENT TASK: none — J-track COMPLETE.** Piece J4 (water fresnel/depth
+tint + wind sway on leaves) is **COMPLETE, VERIFIED, PUSHED** (Dec 30,
+commit `a66d4fc`). The full realistic-lighting track is done: **J1** tone
+mapping + smooth lighting (`a0e088d`) → **J2** shadows + torch flicker
+(`8a433c5`) → **J3** bloom (`fda3d09`) → **J4** water/wind flourishes
+(`a66d4fc`). Awaiting user direction; backlog in section 7.
 
 **~~QUEUED TASK: server.js security hardening~~ — DONE (Dec 30, commit
 `f1f2b18`).** Allowlist + security headers implemented in server.js; verified
@@ -785,7 +788,12 @@ The assistant verifies programmatically in the **in-app browser** via
     glow at night)~~ — DONE (Piece J3, commit `fda3d09`, verified Dec 30: 60
     fps with bloom, zero errors, EffectComposer + UnrealBloomPass vendored
     locally).
-  - J4: shader flourishes (water fresnel/depth tint, wind sway on leaves)
+  - ~~J4: shader flourishes (water fresnel/depth tint, wind sway on leaves)~~
+    — DONE (Piece J4, commit `a66d4fc`, verified Dec 30: depth-tint pixel
+    ratios match the shader formula within 1–2% on a controlled 4-column
+    pool test (depths 1–4, top-down RT capture with opacity isolated);
+    wind sway diff 40,668/64,000 px with sameDiff 0; compiled shader source
+    inspected via gl.getShaderSource; 60 fps, console clean).
   - PBR materials SKIPPED (style clash)
 - **~~server.js security hardening~~** (user proposal Dec 29) — DONE (commit
   `f1f2b18`, verified Dec 30: allowlist blocks /server.js + /world-data.json,
