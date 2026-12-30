@@ -26,7 +26,8 @@ exact next task.
 > hardening (path allowlist + security headers), and water/wind shader
 > flourishes (J4). **The realistic-lighting track (J1–J4) is COMPLETE.**
 > The repo is pushed to GitHub and deployed on Render (live). **Next task:
-> await user direction** (backlog in section 7).
+> Piece K-track — real slot-based inventory, tools as real hotbar items**
+> (user decisions Dec 30; full queue in section 4).
 
 ---
 
@@ -544,12 +545,61 @@ tiers + crafting), **Piece H** (Blop makeover), **Piece I** (auto step-up +
 streak mining), **Piece J1** (tone mapping + smooth lighting), and **hosting
 prep** (repo on GitHub, Render service live).
 
-**CURRENT TASK: none — J-track COMPLETE.** Piece J4 (water fresnel/depth
-tint + wind sway on leaves) is **COMPLETE, VERIFIED, PUSHED** (Dec 30,
-commit `a66d4fc`). The full realistic-lighting track is done: **J1** tone
-mapping + smooth lighting (`a0e088d`) → **J2** shadows + torch flicker
-(`8a433c5`) → **J3** bloom (`fda3d09`) → **J4** water/wind flourishes
-(`a66d4fc`). Awaiting user direction; backlog in section 7.
+**CURRENT TASK: K-track — real slot-based inventory + tools as real hotbar
+items** (user decisions, Dec 30). The J-track is COMPLETE (J4 = commit
+`a66d4fc`, live). User chose: (1) **real slot-based inventory** — each slot
+holds one stack, drag & drop, true Minecraft behavior (NOT the current
+count-based model with a position-memory "slot grid"); (2) **armor slots =
+UI now, armor system later** (separate piece); (3) **integration request:
+tools (pickaxes etc.) become REAL items in the hotbar** like Bloxd/Minecraft
+— the clickable tool belt is REMOVED; selecting the hotbar slot holding a
+tool is what mining uses.
+
+**Piece breakdown (small, testable pieces; verify each in the in-app
+browser before the next):**
+- **K1 — slot-based data model** (`src/inventory.js` + `src/save.js`):
+  rewrite `Inventory` from `counts`/`order`/`items` maps to `slots` (36 =
+  27 main + 9 hotbar) + `armor` (4). Slot = `null` or `{ desc, count }`
+  where `desc` = `{kind:'block', id}` or `{kind:'item', key}`. Stacking:
+  blocks/materials max 64, tools max 1 (no stack). `add()` merges into
+  existing stacks then empty slots. Save format v3 (`slots` + `armor`
+  arrays) with migration from v2: old `inventory` ([[blockId,count],…]) +
+  `invOrder` → block slots in order; old `invItems` ([[itemKey,count],…])
+  → item slots (tools get one slot each); `selTool` dropped. Mining
+  collection (`inventory.add`) and crafting output route into slots.
+- **K2 — slot UI** (`src/main.js` renderInventory/renderHotbar,
+  `index.html`, `styles.css`): Minecraft-style E-menu — 27-slot main grid +
+  hotbar row + **4 armor slots rendered but inert** (armor system is a
+  later piece). Visible empty slots; drag & drop between slots; right-click
+  splits a stack in half. Hotbar (survival) renders from slots 0–8 with
+  `itemIconSVG` icons + counts. Replaces Piece E's ordered-list grid.
+- **K3 — tools as real items, tool belt REMOVED**: tools occupy slots;
+  `activeTool()`/`miningSpeed()` read the selected hotbar slot's desc
+  (tool in selected slot = that tool; otherwise bare hands). Delete
+  `#tool-belt` UI, `renderToolBelt`/`selectTool`/`toolBeltEntries`, and the
+  Q-cycle handler (recommend removing Q entirely — tool selection = number
+  keys / clicking hotbar slots). Save: drop `selTool`. Update `__game`
+  test hooks (`selectedTool`, `activeTool`, `addItem`/`removeItem`).
+- **K4 (LATER, separate piece) — armor system**: armor items
+  (helmet/chestplate/leggings/boots), recipes, equipping into the armor
+  slots, damage reduction. NOT part of this track unless user asks.
+
+**Open decision points (ask user at K1/K3 start if unclear):**
+- Creative mode: recommend KEEPING the palette hotbar (unlimited blocks)
+  and giving creative ∞ tool stacks in its slots (belt still removed, one
+  model everywhere). Alternative: creative keeps current behavior entirely.
+- Stack-split interaction: recommend right-click = split half (Minecraft).
+- Overflow (inventory full while mining): recommend the item is lost with a
+  toast (simplest); alternative = drop as entity (bigger).
+
+**Key touchpoints (verified Dec 30):** `src/inventory.js` (model:
+`counts`/`order`/`items`, `serialize` = [[id,count],…], `serializeItems`,
+`serializeOrder`); `src/save.js` (SAVE_VERSION 2, fields `inventory`,
+`invOrder`, `invItems`, `selTool`); `src/main.js` (hotbar ~lines 395–465,
+tool belt ~467–525, Q handler ~850, `activeTool`/`miningSpeed` ~894/921,
+`renderInventory` ~1702, `__game` hooks ~300–320); `src/items.js`
+(`itemIconSVG`, TOOL_KEYS); `src/recipes.js` (output descriptors);
+`index.html`/`styles.css` (`#tool-belt`, `#inv-grid`, `.slot`, `.tool-slot`).
 
 **~~QUEUED TASK: server.js security hardening~~ — DONE (Dec 30, commit
 `f1f2b18`).** Allowlist + security headers implemented in server.js; verified
@@ -798,6 +848,16 @@ The assistant verifies programmatically in the **in-app browser** via
 - **~~server.js security hardening~~** (user proposal Dec 29) — DONE (commit
   `f1f2b18`, verified Dec 30: allowlist blocks /server.js + /world-data.json,
   security headers present, game loads fine). Section 4.3 kept for reference.
+- **K-track: real slot-based inventory + tools as real hotbar items** (user
+  decisions Dec 30) — QUEUED, full breakdown in section 4:
+  - K1: slot-based data model (`inventory.js` + `save.js` v3 + migration)
+  - K2: slot UI (27-grid + hotbar + 4 armor slots rendered inert, drag &
+    drop, right-click split)
+  - K3: tools become real hotbar items; tool belt REMOVED (user request:
+    "pickaxes and such are a real item in your hotbar like in games like
+    bloxd and minecraft instead of clickable things like now")
+  - K4 (later, separate): armor system (items, recipes, equipping, damage
+    reduction) — armor slots are UI-only until then
 - More recipes (stone bricks, etc.)
 - ~~Slot-grid inventory UI~~ — DONE (Piece E)
 - ~~Video settings (render distance)~~ — DONE (Piece D)
