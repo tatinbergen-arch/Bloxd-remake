@@ -28,6 +28,32 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
+// Security: restrict publicly served paths (allowlist).
+const ALLOWED_FILES = new Set([
+  '/',            // index.html
+  '/index.html',
+  '/styles.css',
+  '/package.json',
+  '/package-lock.json',
+  '/README.md',
+]);
+
+const ALLOWED_DIRS = ['/src/', '/vendor/three/'];
+
+const isAllowedPath = (p) => {
+  if (ALLOWED_FILES.has(p)) return true;
+  return ALLOWED_DIRS.some((d) => p.startsWith(d));
+};
+
+// Security headers applied to all responses.
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  // CSP: allow self + inline for importmap (game has no HTML injection surface).
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'",
+};
+
 // --- Static file serving (replaces serve.ps1) ------------------------------
 const server = http.createServer((req, res) => {
   let urlPath;
@@ -41,10 +67,14 @@ const server = http.createServer((req, res) => {
   if (filePath !== ROOT && !filePath.startsWith(ROOT + path.sep)) {
     res.writeHead(403); res.end('Forbidden'); return;
   }
+  // Security: allowlist check — 404 anything not explicitly allowed.
+  if (!isAllowedPath(urlPath)) {
+    res.writeHead(404); res.end('Not found'); return;
+  }
   fs.readFile(filePath, (err, data) => {
     if (err) { res.writeHead(404); res.end('Not found'); return; }
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', ...SECURITY_HEADERS });
     res.end(data);
   });
 });
