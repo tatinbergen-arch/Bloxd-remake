@@ -1,16 +1,19 @@
 # Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-30 (Pieces B, D, E, F, G, H, I, J1, J2, **J3** complete
-+ verified + committed + pushed + live; **NEW: server.js security hardening
-proposal recorded in section 4.3 — NOT implemented**; hosting prep done — repo
+Last updated: 2026-12-30 (Pieces B, D, E, F, G, H, I, J1, J2, J3 complete +
+verified + committed + pushed + live; **server.js security hardening COMPLETE**
+(allowlist + security headers, commit `f1f2b18`); hosting prep done — repo
 pushed to GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: J3 IS COMPLETE. Code is committed (`fda3d09`), pushed,
-> and LIVE. Bloom post-processing is working (60 fps, zero errors). Everything
-> through **Piece J3** is DONE, VERIFIED, PUSHED and LIVE.
+> ## ✅ CURRENT STATE: J3 + SECURITY HARDENING COMPLETE. Code is committed
+> (`fda3d09` for J3, `f1f2b18` for security), pushed, and LIVE. Bloom
+> post-processing is working (60 fps, zero errors). Security hardening is
+> working (allowlist blocks /server.js + /world-data.json, security headers
+> present). Everything through **Piece J3 + security** is DONE, VERIFIED,
+> PUSHED and LIVE.
 > The game loads cleanly, streams chunks as the player walks, unloads far
 > chunks, has a world-list UI (multi-world management), a render-distance
 > video setting, a Minecraft-style inventory (owned-only hotbar/grid with
@@ -19,12 +22,10 @@ exact next task.
 > style 3×3 shaped crafting grid (14 recipes), tool speed multipliers and
 > ore tier gating, the Blop mob makeover, auto step-up + streak mining, ACES
 > filmic tone mapping plus smooth per-corner lighting, sun shadow maps +
-> flickering torch point lights, and — new in **Piece J3** — bloom
-> post-processing (EffectComposer + UnrealBloomPass, vendored locally). The
-> repo is pushed to GitHub and deployed on Render (live). **Next task: J4
+> flickering torch point lights, bloom post-processing, and — new in this
+> session — server.js security hardening (path allowlist + security headers).
+> The repo is pushed to GitHub and deployed on Render (live). **Next task: J4
 > water/wind flourishes** (section 7, realistic-lighting track step 4).
-> **Queued: server.js security hardening** (user proposal, verified — ⚠️ its
-> CSP as written breaks the game, see section 4.3).
 
 ---
 
@@ -547,11 +548,12 @@ prep** (repo on GitHub, Render service live).
 LIVE** (Dec 30, commit `fda3d09`). Continue the J-track: **J4** water
 fresnel/depth tint + wind sway on leaves (section 7).
 
-**QUEUED TASK (user, Dec 29): server.js security hardening** — full proposal
-recorded in **section 4.3** (path allowlist + security headers). ⚠️ Verified:
-the proposal's CSP as written BREAKS the game (blocks the inline importmap);
-section 4.3 has the fix options + a resume checklist. Implement after J2
-verification, or when the user asks.
+**~~QUEUED TASK: server.js security hardening~~ — DONE (Dec 30, commit
+`f1f2b18`).** Allowlist + security headers implemented in server.js; verified
+locally: `/server.js` → 404, `/world-data.json` → 404, headers present on `/`,
+game loads fine (importmap resolves). CSP uses `'unsafe-inline'` in script-src
+(option 1 from section 4.3) to allow the inline importmap. Section 4.3 below
+is kept for reference but the task is COMPLETE.
 
 ### 4.1 Open question for the user (carried over)
 - Custom-seed worlds are singleplayer-only for now (multiplayer always uses
@@ -785,10 +787,9 @@ The assistant verifies programmatically in the **in-app browser** via
     locally).
   - J4: shader flourishes (water fresnel/depth tint, wind sway on leaves)
   - PBR materials SKIPPED (style clash)
-- **server.js security hardening** (user proposal Dec 29) — RECORDED in
-  section 4.3, NOT implemented. ⚠️ Verified: the proposal's CSP as written
-  breaks the game (blocks the inline importmap); section 4.3 has fix options
-  + resume checklist.
+- **~~server.js security hardening~~** (user proposal Dec 29) — DONE (commit
+  `f1f2b18`, verified Dec 30: allowlist blocks /server.js + /world-data.json,
+  security headers present, game loads fine). Section 4.3 kept for reference.
 - More recipes (stone bricks, etc.)
 - ~~Slot-grid inventory UI~~ — DONE (Piece E)
 - ~~Video settings (render distance)~~ — DONE (Piece D)
