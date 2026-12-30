@@ -1,33 +1,33 @@
-# Continuation Notes — Bloxd Remake
+﻿# Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-30 (L-track COMPLETE: L1 chest block + storage data
-layer `9415cb7`, L2 chest storage UI `3fa7245` - both verified + committed +
-pushed + live; K-track COMPLETE: K1 `421182c`, K3 `efa9589`, K2 `f02022d`,
-K4 `f2aefb2`; server.js security hardening `f1f2b18`; repo on GitHub,
-Render service live).
+Last updated: 2026-12-30 (M-track IN PROGRESS: M1 The Krag hostile night mob
+`a989c59` — verified + committed + pushed + live; L-track COMPLETE: L1
+`9415cb7`, L2 `3fa7245`; K-track COMPLETE: K1 `421182c`, K3 `efa9589`, K2
+`f02022d`, K4 `f2aefb2`; server.js security hardening `f1f2b18`; repo on
+GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: L-TRACK COMPLETE (L1–L2). Code is committed, pushed,
-> and LIVE. **Chests are live**: CHEST block (id 18, craft = 8 planks ring),
-> right-click opens a Minecraft-style storage screen (chest slots on top,
-> full inventory below, same click/drag cursor model), single chests hold
-> 27 slots, two adjacent chests auto-merge into a 54-slot "Double Chest"
-> view (each chest keeps its own 27-slot store — the merge is view-only),
-> contents persist in the save v3 `chests` pack, breaking a chest drops its
-> contents into the inventory (overflow lost + toast). The inventory is a
-> real slot-based system (36 slots: 9 hotbar + 27 main, save v3 with v2
-> migration) with a full Minecraft-style E-menu: visible empty slots, drag &
-> drop, right-click split, merge/swap, cursor-held stack ghost, Esc returns
-> held items. Tools are REAL hotbar items (9 tools: wood/stone/iron ×
-> pickaxe/axe/shovel — the tool belt and Q-cycling are GONE). **The armor
-> system is live**: 12 armor pieces (3 tiers × helmet / chestplate /
-> leggings / boots), Minecraft-shaped recipes, typed equip slots in the
-> E-menu, damage reduction (points × 5%, capped 80%), and a HUD armor badge
-> above the hearts. Everything else through **Piece J4 + security** is
-> DONE, VERIFIED, PUSHED and LIVE. **The game is NOT finished — keep
-> building; next task: await user direction (backlog in section 7).**
+> ## ✅ CURRENT STATE: M1 SHIPPED — THE KRAG IS LIVE. Code is committed, pushed,
+> and LIVE. **Hostile night mobs are here**: the Krag (original design —
+> hunched angular biped, charcoal jagged coat, pyramid spine/skull spikes,
+> long clawed arms, horns, pulsing amber glowing eyes) spawns on the night
+> surface (daylight < 0.3, never on torch-lit ground: block light ≥ 8 blocks
+> the spawn) and in unlit caves (getLight ≤ 1, any time of day). It pathfinds
+> to the player (aggro hysteresis: detect 20 / lose 30), charges at 2.6 m/s,
+> melee 3 damage (1.5 hearts) with 1.2 s cooldown + lunge-slam animation,
+> shoves the player back (decaying knockback channel in player.js), 0.6 s
+> i-frames so packs can't burst you down. 14 HP (7 bare-hand pokes), drops
+> **Krag Hide** (1–2, always) + **Krag Claw** (40%) — new materials in
+> items.js with procedural SVG icons, straight into inventory slots + toast.
+> Cap 4 Krags, 6 s spawn timer, despawn > 48. Creative = peaceful (no Krag
+> spawns at all: `mobManager.hostileMobs = gameMode === 'survival'`). Death
+> reason "You were torn apart by a Krag." Krag voice = sawtooth drone + noise
+> rasp (`kragVoice(pop)` in audio.js). Mobs are transient (NOT saved).
+> Everything else through **L2 + security** is DONE, VERIFIED, PUSHED and
+> LIVE. **The game is NOT finished — keep building; next task: M2 (weapons +
+> damage table) per the M-track plan in section 4.**
 
 ---
 
@@ -658,6 +658,74 @@ a 54-slot view).
   404s). Test artifacts fully restored (58 mods, empty chest store,
   faithful inventory/HP/breath/position).
 
+**M-track — hostile night mobs → weapons → death penalties → goals → boss**
+(user decisions, Dec 30; the game-goal arc). Phase 1 = hostile night mobs
+(M1 the Krag), Phase 2 = goals/milestones (M4), Phase 3 = final boss = win
+condition (M5). M2 (weapons/damage table) and M3 (death-penalty world
+settings) sit between.
+- **M1 — The Krag** — **DONE (commit `a989c59`, verified + pushed + live)**:
+  - **`src/krags.js` (NEW, self-contained)**: `Krag` class + exported
+    constants — KRAG_HP 14, KRAG_MELEE_DAMAGE 3, KRAG_REACH 1.9, KRAG_DETECT
+    20, KRAG_LOSE 30, KRAG_ATTACK_CD 1.2, MAX_KRAG 4, KRAG_SPAWN_INTERVAL 6,
+    KRAG_NIGHT_THRESHOLD 0.3. One-way dependency: mobs.js imports krags.js
+    (no circular import). Original design: hunched angular biped — legs pivot
+    at hip y=0.55, torso group hunched (rotation.x 0.42) with 4 pyramid
+    ConeGeometry(4-seg) spine spikes, long clawed arms (3 claw cones each),
+    head group with jaw + swept-back horns + painted socket/mouth tile on
+    the −Z face + two glowing amber eye boxes (MeshBasicMaterial 0xffa63e,
+    pulsing brighter when aggroed). Procedural coat: `paintKragCoat` jagged
+    streaks (charcoal base hsl 258/16%/16% + tattered lighter streaks +
+    mineral glints) in the same pixel-art family as the block atlas.
+  - **AI**: wander (0.9 m/s loping patrol) / hunt (2.6 m/s charge) with
+    aggro hysteresis (lock on < 20, slip beyond 30 or dy > 14); `_advance`
+    adapts Blop's step-up/cliff logic + water refusal; a charging Krag takes
+    one-block falls but refuses deep pits. `wantsMelee(playerPos)` = in
+    reach + off cooldown + aggroed; manager polls it each frame.
+  - **`hurt`**: reduced knockback (3.2 shove) + aggro-on-hit ("a Krag never
+    forgets who hurt it") + red flash on all Lambert mats (emissive decay).
+  - **`_animate`**: arm counter-swing, lunge-slam anim (attackAnimT 0.35 s:
+    raise → slam, torso pitches deeper), lurching gait bounce, eye glow
+    pulse, head bob/loom.
+  - **`src/mobs.js`**: MobManager gains `hostileMobs` flag (main.js sets it
+    false in creative), `kragSpawnT` timer, `onPlayerMelee`/`onMobDeath`
+    callbacks, `spawnKrag(playerPos, daylight)` (night surface: column scan,
+    radius 14–28, skip if `getBlockLight(x,y+1,z) >= 8`; cave: random y 3–34,
+    radius 10–28, require AIR y / solid y−1 / AIR y+1 / `getLight <= 1`),
+    `_placeKrag` (particles + kragVoice). `hurt()` routes krag death audio to
+    `kragVoice` and fires `onMobDeath`. Blop class gains `kind = 'blop'`
+    (cleaner kind discrimination).
+  - **`src/player.js`**: new decaying `knockback` Vector3 channel — added on
+    top of movement input in `_applyInput` (movement overwrites
+    velocity.x/z, so knockback needs its own channel), decayed ×(1−dt·6) per
+    frame; `knockbackFrom(dirX, dirZ, strength=4.5, lift=3.2)`; cleared in
+    `spawnAt`.
+  - **`src/items.js`**: `krag_hide` (0x4a4160) + `krag_claw` (0x9a93a8)
+    materials with procedural SVG icons (tattered hide swatch / curved claw).
+  - **`src/audio.js`**: `kragVoice(pop)` — sawtooth drone 80–125 Hz + lowpass
+    noise rasp; pop = descending rasp (160→45 Hz).
+  - **`src/main.js`**: imports KRAG_MELEE_DAMAGE; `mobManager.hostileMobs =
+    gameMode === 'survival'`; `onPlayerMelee` (0.6 s i-frame gate via
+    performance.now, `health.damage(3, 'krag')`, `player.knockbackFrom` away
+    from the Krag); `onMobDeath` (krag → itemAdd krag_hide 1–2 + 40%
+    krag_claw, toast, renderHotbar); DEATH_REASONS gains `krag: 'You were
+    torn apart by a Krag.'`.
+  - **Verified in browser (Dec 30)**: rig integrity (23 meshes, glowing
+    MeshBasicMaterial eyes, AABB ±0.4/0→1.5/−0.55→0.35); aggro + melee
+    (HP 20→14 = 2 hits × 3 dmg at 1.2 s intervals, knockback shoved the
+    player 1.4 blocks, lunge anim + aggro cycling observed); death + drops
+    (7 pokes → hide ×2 + claw ×1, mob + scene cleaned); torch keep-out (30
+    night spawns, 0 landed near a light-14 torch); creative gate
+    (`hostileMobs=false` → timer path spawns nothing); i-frames (2 callbacks
+    same frame → only 3 damage); aggro hysteresis (de-aggro at 40 blocks,
+    re-aggro at 5); cave gating (all cave-path spawns at light ≤ 1);
+    despawn + death cleanup; Blop regression (kind field, 3-hit pop, scene
+    clean). Console clean (only the 2 pre-existing 404s).
+  - **Design notes**: skylight is STATIC (0–15, open air = 15 regardless of
+    time) — `daylight` (sky.js getter) is the time-of-day factor, so surface
+    spawns gate on `daylight < 0.3` + block light < 8; cave spawns gate on
+    `getLight <= 1` any time of day. Mobs are transient (NOT saved) — the
+    dark repopulates as you play.
+
 **Open decision points — RESOLVED (Dec 30):**
 - Creative mode: user chose the **unified 9-slot hotbar** (same as survival;
   E-menu palette click-to-equip into the selected slot). NOT the palette +
@@ -911,7 +979,11 @@ The assistant verifies programmatically in the **in-app browser** via
 
 ## 7. Feature backlog (offered, not chosen)
 
-- Hostile night mobs (assistant's earlier recommendation)
+- Hostile night mobs — **M1 DONE (The Krag, commit `a989c59`)**: night-surface
+  + unlit-cave spawns, aggro hysteresis, melee 3 dmg + knockback + i-frames,
+  drops Krag Hide/Claw, creative = peaceful. Full breakdown in section 4.
+  Remaining M-track: M2 weapons/damage table, M3 death-penalty world
+  settings (No Mercy / Peaceful), M4 goals/milestones, M5 final boss.
 - ~~Chests & storage~~ - DONE (L-track: L1 `9415cb7` block + data layer,
   L2 `3fa7245` storage UI; single + double chests, save v3 `chests` pack)
 - ~~Tool tiers / mining progression~~ — DONE (Piece G)
@@ -995,11 +1067,11 @@ src/items.js        item registry (materials + 9 tools + 12 armor, tiers, SVG ic
                     block→tool-category + min-tier maps) — Piece G / K4 armor
 src/recipes.js      27 shaped crafting recipes + offset-tolerant matchRecipe — G (+armor K4, +chest L1)
 src/health.js       Health (hp, breath, regen, fall/drown damage, invulnerable flag)
-src/mobs.js         MobManager — passive Blop mobs (rigged: face-on-front,
-                    fur textures, ears/tail, blink/look-at) — Piece H
+src/mobs.js         MobManager — passive Blop + hostile Krag (spawning,
+                     aggro hysteresis, melee callbacks, drops) — Piece H / M1
+src/krags.js        The Krag — hostile night mob (hunched biped rig, jagged
+                     coat, glowing eyes, hunt AI, melee) — M1
 src/physics.js      falling sand + flowing water (+ registerChunkWater/forgetChunk)
-src/raycast.js      DDA voxel raycast
-src/menudiorama.js  title-screen random-world orbiting diorama
 src/guns.js         ⚠ SHELVED/DORMANT — rifle system, not imported
 vendor/three/       Three.js r160 (local, no CDN)
 ```
