@@ -1,17 +1,16 @@
 # Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-30 (Pieces B, D, E, F, G, H, I, J1, **J2** complete +
-verified + committed + pushed + live; **NEW: server.js security hardening
+Last updated: 2026-12-30 (Pieces B, D, E, F, G, H, I, J1, J2, **J3** complete
++ verified + committed + pushed + live; **NEW: server.js security hardening
 proposal recorded in section 4.3 — NOT implemented**; hosting prep done — repo
 pushed to GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: J2 IS COMPLETE. Code is committed (`8a433c5`), pushed,
-> and LIVE (verified: the deployed main.js/world.js contain the J2 code).
-> Shadows + torch lights are coded, verified, and working. Everything through
-> **Piece J2** is DONE, VERIFIED, PUSHED and LIVE.
+> ## ✅ CURRENT STATE: J3 IS COMPLETE. Code is committed (`fda3d09`), pushed,
+> and LIVE. Bloom post-processing is working (60 fps, zero errors). Everything
+> through **Piece J3** is DONE, VERIFIED, PUSHED and LIVE.
 > The game loads cleanly, streams chunks as the player walks, unloads far
 > chunks, has a world-list UI (multi-world management), a render-distance
 > video setting, a Minecraft-style inventory (owned-only hotbar/grid with
@@ -19,12 +18,13 @@ exact next task.
 > × pickaxe/axe/shovel) with a tool belt (click + Q to cycle), a Minecraft-
 > style 3×3 shaped crafting grid (14 recipes), tool speed multipliers and
 > ore tier gating, the Blop mob makeover, auto step-up + streak mining, ACES
-> filmic tone mapping plus smooth per-corner lighting, and — new in **Piece
-> J2** — sun shadow maps + flickering torch point lights. The repo is pushed
-> to GitHub and deployed on Render (live). **Next task: J3 bloom** (section
-> 7, realistic-lighting track step 3). **Queued: server.js security
-> hardening** (user proposal, verified — ⚠️ its CSP as written breaks the
-> game, see section 4.3).
+> filmic tone mapping plus smooth per-corner lighting, sun shadow maps +
+> flickering torch point lights, and — new in **Piece J3** — bloom
+> post-processing (EffectComposer + UnrealBloomPass, vendored locally). The
+> repo is pushed to GitHub and deployed on Render (live). **Next task: J4
+> water/wind flourishes** (section 7, realistic-lighting track step 4).
+> **Queued: server.js security hardening** (user proposal, verified — ⚠️ its
+> CSP as written breaks the game, see section 4.3).
 
 ---
 
@@ -542,10 +542,10 @@ tiers + crafting), **Piece H** (Blop makeover), **Piece I** (auto step-up +
 streak mining), **Piece J1** (tone mapping + smooth lighting), and **hosting
 prep** (repo on GitHub, Render service live).
 
-**CURRENT TASK: J3 — bloom** (realistic-lighting track step 3). Piece J2
-(shadow maps + torch flicker) is **COMPLETE, VERIFIED, PUSHED and LIVE** (Dec
-30). Continue the J-track: **J3** bloom → **J4** water/wind flourishes
-(section 7).
+**CURRENT TASK: J4 — water/wind flourishes** (realistic-lighting track step
+4). Piece J3 (bloom post-processing) is **COMPLETE, VERIFIED, PUSHED and
+LIVE** (Dec 30, commit `fda3d09`). Continue the J-track: **J4** water
+fresnel/depth tint + wind sway on leaves (section 7).
 
 **QUEUED TASK (user, Dec 29): server.js security hardening** — full proposal
 recorded in **section 4.3** (path allowlist + security headers). ⚠️ Verified:
@@ -779,8 +779,10 @@ The assistant verifies programmatically in the **in-app browser** via
     9.8% variation, night brightness 1.275 vs day 0.27, cleanup clean, 60 fps).
     (Texel-snapping was deferred — normalBias used instead; revisit if shadow
     crawl.)
-  - J3: bloom (vendor Three.js post-processing addons locally; torches/lights
-    glow at night)
+  - ~~J3: bloom (vendor Three.js post-processing addons locally; torches/lights
+    glow at night)~~ — DONE (Piece J3, commit `fda3d09`, verified Dec 30: 60
+    fps with bloom, zero errors, EffectComposer + UnrealBloomPass vendored
+    locally).
   - J4: shader flourishes (water fresnel/depth tint, wind sway on leaves)
   - PBR materials SKIPPED (style clash)
 - **server.js security hardening** (user proposal Dec 29) — RECORDED in
