@@ -1,36 +1,25 @@
 # Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-30 (Pieces B, D, E, F, G, H, I, J1, J2, J3 complete +
-verified + committed + pushed + live; **server.js security hardening COMPLETE**
-(allowlist + security headers, commit `f1f2b18`); hosting prep done — repo
-pushed to GitHub, Render service live).
+Last updated: 2026-12-30 (K-track COMPLETE: K1 slot model `421182c`, K3 tools
+as real items `efa9589`, K2 full slot UI `f02022d`, K4 armor system
+`f2aefb2` — all verified + committed + pushed + live; server.js security
+hardening complete `f1f2b18`; repo on GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: J3 + SECURITY HARDENING COMPLETE. Code is committed
-> (`fda3d09` for J3, `f1f2b18` for security), pushed, and LIVE. Bloom
-> post-processing is working (60 fps, zero errors). Security hardening is
-> working (allowlist blocks /server.js + /world-data.json, security headers
-> present). Everything through **Piece J3 + security** is DONE, VERIFIED,
-> PUSHED and LIVE.
-> The game loads cleanly, streams chunks as the player walks, unloads far
-> chunks, has a world-list UI (multi-world management), a render-distance
-> video setting, a real slot-based inventory (36 slots: 9 hotbar + 27 main,
-> save v3 with v2 migration), tools as REAL hotbar items (9 tools:
+> ## ✅ CURRENT STATE: K-TRACK COMPLETE (K1–K4). Code is committed, pushed,
+> and LIVE. The inventory is a real slot-based system (36 slots: 9 hotbar +
+> 27 main, save v3 with v2 migration) with a full Minecraft-style E-menu:
+> visible empty slots, drag & drop, right-click split, merge/swap, cursor-held
+> stack ghost, Esc returns held items. Tools are REAL hotbar items (9 tools:
 > wood/stone/iron × pickaxe/axe/shovel — the tool belt and Q-cycling are
-> GONE; selecting the slot holding a tool is what mining uses), a
-> Minecraft-style 3×3 shaped crafting grid (14 recipes), tool speed
-> multipliers and ore tier gating, the Blop mob makeover, auto step-up +
-> streak mining, ACES filmic tone mapping plus smooth per-corner lighting,
-> sun shadow maps + flickering torch point lights, bloom post-processing,
-> server.js security hardening (path allowlist + security headers), and
-> water/wind shader flourishes (J4). **The realistic-lighting track (J1–J4)
-> is COMPLETE; K-track pieces K1 + K3 are DONE (commits `421182c`,
-> `efa9589`), K2 deferred, K4 later.** The repo is pushed to GitHub and
-> deployed on Render (live). **Next task: await user direction — K2 (full
-> slot UI: drag & drop, right-click split) and K4 (armor system) are the
-> queued candidates (full queue in section 4).**
+> GONE). **The armor system is live**: 12 armor pieces (3 tiers × helmet /
+> chestplate / leggings / boots), Minecraft-shaped recipes, typed equip slots
+> in the E-menu, damage reduction (points × 5%, capped 80%), and a HUD armor
+> badge above the hearts. Everything else through **Piece J4 + security** is
+> DONE, VERIFIED, PUSHED and LIVE. **The game is NOT finished — keep
+> building; next task: await user direction (backlog in section 7).**
 
 ---
 
@@ -558,9 +547,8 @@ etc.) become REAL items in the hotbar** like Bloxd/Minecraft — the clickable
 tool belt is REMOVED; selecting the hotbar slot holding a tool is what mining
 uses.
 
-**STATUS (Dec 30): K1 DONE (commit `421182c`) + K3 DONE (commit `efa9589`),
-both pushed & live. K2 (full slot UI: drag & drop, right-click split, visible
-empty-slot grid) DEFERRED by the user. K4 (armor system) still later.**
+**STATUS (Dec 30): K-TRACK COMPLETE — K1 `421182c`, K3 `efa9589`, K2
+`f02022d`, K4 `f2aefb2`, all pushed & live.**
 
 **Piece breakdown (small, testable pieces; verify each in the in-app
 browser before the next):**
@@ -578,13 +566,20 @@ browser before the next):**
   accidentally overwritten by the 30s autosave during this work and was
   restored faithfully from the captured v2 data via the fixed migration.
 - **K2 — slot UI** (`src/main.js` renderInventory/renderHotbar,
-  `index.html`, `styles.css`) — **DEFERRED by the user**: Minecraft-style
-  E-menu — 27-slot main grid + hotbar row + **4 armor slots rendered but
-  inert** (armor system is K4). Visible empty slots; drag & drop between
-  slots; right-click splits a stack in half. (K1 already renders the E-menu
-  from slots and K3 added click-to-swap-with-hotbar for item slots + the
-  creative click-to-equip palette, so the data + basic interaction exist; K2
-  is the full drag & drop / split polish.)
+  `index.html`, `styles.css`) — **DONE (commit `f02022d`)**: Minecraft-style
+  E-menu — 4 armor slots + 27-slot main grid + 9-slot hotbar row, ALL slots
+  always visible (empty slots render as empty cells). Cursor-held stack model
+  (`heldStack` replaces `pickedSlot`): left-click picks up / places / merges /
+  swaps (true swap when the origin slot was emptied by the pickup, cursor-swap
+  when it still has contents — e.g. after a split); drag & drop works
+  (mousedown picks up, mouseup places); right-click splits a stack in half
+  (slot keeps floor, cursor gets ceil) and right-click while holding places a
+  single item; a floating ghost (`#inv-cursor-stack`) follows the mouse while
+  holding; Esc / closing returns the held stack (never lost); **pagehide /
+  visibilitychange also return the held stack before the autosave** (a stack
+  held across a reload used to be lost — found + fixed during K2
+  verification). Creative keeps the palette UI (armor + hotbar rows hidden).
+  `__game.heldStack` test hook added.
 - **K3 — tools as real items, tool belt REMOVED** — **DONE (commit
   `efa9589`)**: the hotbar is now the first 9 inventory slots in BOTH modes
   (unified, per the user's choice). `activeTool()`/`miningSpeed()`/
@@ -597,9 +592,22 @@ browser before the next):**
   Also fixed the `selectedIndex` restore bound (`placeableBlocks.length`=16 →
   `HOTBAR_SLOTS`=9). `__game` hooks: dropped `selectedTool`/`selectTool`,
   added `selectedIndex`; `addItem`/`removeItem` now re-render the hotbar.
-- **K4 (LATER, separate piece) — armor system**: armor items
-  (helmet/chestplate/leggings/boots), recipes, equipping into the armor
-  slots, damage reduction. NOT part of this track unless user asks.
+- **K4 — armor system** — **DONE (commit `f2aefb2`)**: 12 armor items in
+  `src/items.js` (`kind:'armor'`, `armorType`, `tier`, `armorPoints`;
+  helmet 1/2/3 · chestplate 2/3/4 · leggings 1/2/3 · boots 1/2/3 for
+  wood/stone/iron — full sets total 5/9/13 points) with procedural SVG icons
+  (`armorIconSVG`). 12 Minecraft-shaped recipes in `src/recipes.js` (helmet
+  `['MMM','M M']`, chestplate `['M M','MMM','MMM']`, leggings
+  `['MMM','M M','M M']`, boots `['M M','M M']`). `maxStack(armor)=1`.
+  Equipping: the E-menu armor row is typed (slot 0=helmet … 3=boots) —
+  drag/right-click a matching piece to equip, click an equipped piece to
+  unequip; mismatches are rejected with a toast. `Health.armorReduction`
+  (0..1, derived state, NOT serialized) = points × 5%, capped 80%, applied
+  in `Health.damage()` (fully-absorbed hits do nothing); recomputed by
+  `updateArmorReduction()` on every equip change and once at startup from
+  the restored save. HUD armor badge (`#armor-row` above the bubbles) shows
+  the 4 equipped pieces (dim silhouette when empty), hidden when bare.
+  Armor persists via the save v3 `armor` pack (already in place since K1).
 
 **Open decision points — RESOLVED (Dec 30):**
 - Creative mode: user chose the **unified 9-slot hotbar** (same as survival;
@@ -607,20 +615,26 @@ browser before the next):**
   tool-row alternative.
 - Q key: user chose **remove Q entirely** (tool/item selection = number keys
   1-9 / wheel / clicking hotbar slots).
-- Stack-split interaction: right-click = split half — **K2 scope** (deferred).
+- Stack-split interaction: right-click = split half — **DONE in K2**.
 - Overflow (inventory full while mining): item is lost with a toast
   (`addDesc` returns how many placed) — implemented in K1.
 
-**Key touchpoints (post-K3, Dec 30):** `src/inventory.js` (model: `slots`
+**Key touchpoints (post-K4, Dec 30):** `src/inventory.js` (model: `slots`
 array of 36 = 9 hotbar + 27 main + `armor` (4); slot = `null` or
-`{desc, count}`; `addDesc`, `maxStack`, `swapSlots`, `HOTBAR_SLOTS`,
-`migrateFromV2`); `src/save.js` (SAVE_VERSION 3, fields `slots` + `armor`
-packs, `selectedIndex`; `selTool` GONE); `src/main.js` (hotbar renders
-slots 0–8, `activeTool`/`miningSpeed`/`selectedBlockId` read the selected
-slot's desc, `selectSlot`, `renderInventory`, `__game` hooks incl.
-`selectedIndex`); `src/items.js` (`itemIconSVG`, TOOL_KEYS); `src/recipes.js`
-(output descriptors); `index.html`/`styles.css` (`#hotbar`, `#inv-grid`,
-`.slot`, `.slot svg` — `#tool-belt` and `.tool-slot` REMOVED).
+`{desc, count}`; `addDesc`, `maxStack` (armor→1), `swapSlots`,
+`armorPointsTotal`, `HOTBAR_SLOTS`, `migrateFromV2`); `src/save.js`
+(SAVE_VERSION 3, fields `slots` + `armor` packs, `selectedIndex`; `selTool`
+GONE); `src/main.js` (hotbar renders slots 0–8, `activeTool`/`miningSpeed`/
+`selectedBlockId` read the selected slot's desc, `selectSlot`,
+`renderInventory`, armor handlers `onArmorMouseDown/Up/ContextMenu` +
+`makeArmorSlotEl` + `updateArmorReduction` + `renderArmorBadge`, `__game`
+hooks incl. `selectedIndex` + `heldStack`); `src/items.js` (`itemIconSVG`,
+`armorIconSVG`, `ARMOR_SLOT_TYPES`, `ARMOR_SLOT_NAMES`, `isArmorKey`,
+TOOL_KEYS, 12 armor items); `src/recipes.js` (output descriptors, 26 recipes
+incl. 12 armor); `src/health.js` (`armorReduction` derived state applied in
+`damage()`); `index.html`/`styles.css` (`#hotbar`, `#inv-grid`, `#inv-armor`,
+`#armor-row`, `.slot`, `.slot svg`, `.armor-icon` — `#tool-belt` and
+`.tool-slot` REMOVED).
 
 **~~QUEUED TASK: server.js security hardening~~ — DONE (Dec 30, commit
 `f1f2b18`).** Allowlist + security headers implemented in server.js; verified
@@ -869,18 +883,18 @@ The assistant verifies programmatically in the **in-app browser** via
 - **~~server.js security hardening~~** (user proposal Dec 29) — DONE (commit
   `f1f2b18`, verified Dec 30: allowlist blocks /server.js + /world-data.json,
   security headers present, game loads fine). Section 4.3 kept for reference.
-- **K-track: real slot-based inventory + tools as real hotbar items** (user
-  decisions Dec 30) — K1 + K3 DONE, full breakdown in section 4:
+- **K-track: real slot-based inventory + tools as real hotbar items + armor**
+  (user decisions Dec 30) — K1–K4 ALL DONE, full breakdown in section 4:
   - ~~K1: slot-based data model (`inventory.js` + `save.js` v3 + migration)~~
     — DONE (commit `421182c`)
-  - K2: slot UI (27-grid + hotbar + 4 armor slots rendered inert, drag &
-    drop, right-click split) — DEFERRED by the user
+  - ~~K2: slot UI (4 armor slots + 27-grid + hotbar, drag & drop,
+    right-click split, cursor ghost)~~ — DONE (commit `f02022d`)
   - ~~K3: tools become real hotbar items; tool belt REMOVED (user request:
     "pickaxes and such are a real item in your hotbar like in games like
     bloxd and minecraft instead of clickable things like now")~~ — DONE
     (commit `efa9589`)
-  - K4 (later, separate): armor system (items, recipes, equipping, damage
-    reduction) — armor slots are UI-only until then
+  - ~~K4: armor system (12 items, recipes, typed equip slots, damage
+    reduction, HUD badge)~~ — DONE (commit `f2aefb2`)
 - More recipes (stone bricks, etc.)
 - ~~Slot-grid inventory UI~~ — DONE (Piece E)
 - ~~Video settings (render distance)~~ — DONE (Piece D)
