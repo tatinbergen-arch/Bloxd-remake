@@ -176,6 +176,23 @@
     </div>
   </div>
 
+  <!-- Chest storage (Piece L2): right-click a chest block to open it. Chest
+       slots on top (27, or 54 for a double chest), player inventory below —
+       the same click/drag cursor model as the inventory. -->
+  <div id="chest-menu" class="overlay">
+    <div class="menu-panel chest-panel">
+      <h2 class="menu-title small">Chest <span id="chest-summary" class="inv-summary"></span></h2>
+      <div class="inv-toolbar">
+        <span id="chest-hint" class="inv-hint"></span>
+      </div>
+      <h3 class="inv-subtitle" id="chest-grid-subtitle">Chest</h3>
+      <div id="chest-grid" class="inv-grid"></div>
+      <h3 class="inv-subtitle">Inventory</h3>
+      <div id="chest-inv" class="inv-grid"></div>
+      <button id="btn-chest-close" class="menu-btn primary">Close (Esc)</button>
+    </div>
+  </div>
+
   <!-- Cursor-held stack ghost (Piece K2): follows the mouse while a slot's
        stack is "held". Position:fixed at body level so it is never clipped. -->
   <div id="inv-cursor-stack"></div>

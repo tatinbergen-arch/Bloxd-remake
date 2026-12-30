@@ -612,6 +612,16 @@ body:not(.playing) #blockname {
   align-items: stretch;
 }
 
+/* Chest storage overlay (Piece L2): same slot look as the inventory, but a
+   narrower panel — chest grid on top, player inventory below. */
+.chest-panel {
+  max-width: 560px;
+  width: 92vw;
+  max-height: 86vh;
+  overflow-y: auto;
+  align-items: stretch;
+}
+
 .inv-summary {
   font-size: 13px;
   font-weight: 400;

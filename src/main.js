@@ -19,7 +19,7 @@ import { Network } from './network.js';
 import { AudioEngine } from './audio.js';
 import { Physics } from './physics.js';
 import { Inventory, isCollectible, descName, maxStack, sameDesc } from './inventory.js';
-import { ChestStore, resolveChestStores, makeChestView, chestKey } from './chests.js';
+import { ChestStore, resolveChestStores, makeChestView } from './chests.js';
 import { matchRecipe } from './recipes.js';
 import { getItem, TIERS, ITEMS, itemIconSVG, armorIconSVG, ARMOR_SLOT_TYPES, ARMOR_SLOT_NAMES, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
@@ -298,6 +298,9 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get worldsIndex() { return worldsIndex; },
   get inventory() { return inventory; },
   get chestStore() { return chestStore; },
+  get chestOpen() { return chestOpen; },
+  get openChest() { return openChest; },
+  get closeChest() { return closeChest; },
   get heldStack() { return heldStack; },
   get health() { return health; },
   get openInventory() { return openInventory; },
@@ -996,7 +999,12 @@ canvas.addEventListener('mousedown', (e) => {
     lmbDown = true;
     beginBreaking();
   } else if (e.button === 2) {
-    placeBlock();
+    // Right-click a chest opens it instead of placing a block (Piece L2).
+    if (target && world.getBlock(target.x, target.y, target.z) === CHEST) {
+      openChest(target.x, target.y, target.z);
+    } else {
+      placeBlock();
+    }
   }
 });
 
@@ -1370,13 +1378,15 @@ document.getElementById('btn-multiplayer').addEventListener('click', () => {
 
 function setState(next) {
   state = next;
-  // Any transition away from the inventory overlay hides it (e.g. quit to
-  // title). openInventory() sets the flag before calling setState('paused').
+  // Any transition away from the inventory/chest overlay hides it (e.g. quit to
+  // title). openInventory()/openChest() set the flag before calling setState('paused').
   if (next !== 'paused' && inventoryOpen) inventoryOpen = false;
+  if (next !== 'paused' && chestOpen) chestOpen = false;
   document.body.classList.toggle('playing', next === 'playing');
   menuEl.style.display = next === 'menu' ? 'flex' : 'none';
-  pauseEl.style.display = next === 'paused' && !inventoryOpen ? 'flex' : 'none';
+  pauseEl.style.display = next === 'paused' && !inventoryOpen && !chestOpen ? 'flex' : 'none';
   invEl.style.display = inventoryOpen ? 'flex' : 'none';
+  chestEl.style.display = chestOpen ? 'flex' : 'none';
   deathEl.style.display = next === 'dead' ? 'flex' : 'none';
   player.enabled = next === 'playing';
   if (next !== 'playing') {
@@ -1387,7 +1397,9 @@ function setState(next) {
     crosshairEl.classList.remove('on-target');
   }
   if (next === 'menu') showPanel('main');
-  if (next === 'paused') document.getElementById(inventoryOpen ? 'btn-inv-close' : 'btn-resume').focus();
+  if (next === 'paused') {
+    document.getElementById(inventoryOpen ? 'btn-inv-close' : chestOpen ? 'btn-chest-close' : 'btn-resume').focus();
+  }
 }
 
 function pauseGame() {
@@ -1437,18 +1449,33 @@ const craftOutputEl = document.getElementById('craft-output');
 const craftHintEl = document.getElementById('craft-hint');
 const craftPickerEl = document.getElementById('craft-picker');
 
-// Slot interaction state (Piece K2): the stack currently "held" on the
-// cursor. null = nothing held. Left-click a slot to pick its stack up;
-// left-click another slot to place / merge / swap. Drag & drop works too
-// (mousedown picks up, mouseup places). Right-click splits a stack in half;
-// right-click while holding places a single item. Esc / closing the menu
-// returns the held stack to the inventory — nothing is ever lost.
+// --- Held-stack mechanics ---------------------------------------------------
+//
+// Every slot operation goes through a "container" — anything with
+// `get(i)` / `set(i, v)` / `length`. The player inventory is wrapped in
+// `playerContainer`; an open chest is a `makeChestView` view over one or two
+// ChestStores. The same pick up / place / merge / swap / split logic therefore
+// serves both, and moving items in a (double) chest writes straight into the
+// underlying stores — no copy-back needed.
+//
+// The stack currently "held" on the cursor (`heldStack`) remembers where it
+// came from (`heldOrigin`) and whether that slot ended up empty
+// (`heldOriginEmptied`) — used to decide true-swap vs cursor-swap when
+// dropping onto a different item. Esc / closing the menu returns the held
+// stack to the inventory — nothing is ever lost.
 let heldStack = null;   // { desc, count } | null
-let heldOrigin = null;  // slot index the held stack was picked up from (null = unknown)
+let heldOrigin = null;  // { container, i } the held stack was picked up from (null = unknown)
 let heldOriginEmptied = false; // true if that origin slot ended up empty (whole-stack pickup)
-let pressState = null;  // { originSlot, pickedUp } | null — the current mouse press
+let pressState = null;  // { originSlot, originContainer, pickedUp } | null — the current mouse press
 let lastMouseX = 0, lastMouseY = 0;
 const invCursorEl = document.getElementById('inv-cursor-stack');
+
+// The player's 36 slots as a container (the chest view has the same shape).
+const playerContainer = {
+  get length() { return inventory.slots.length; },
+  get(i) { return inventory.slots[i]; },
+  set(i, v) { inventory.slots[i] = v; },
+};
 
 function swatchFor(def) {
   const sw = document.createElement('div');
@@ -1457,29 +1484,25 @@ function swatchFor(def) {
   return sw;
 }
 
-// --- Held-stack mechanics ---------------------------------------------------
-
-// Pick up from inventory slot i (half = right-click: take half the stack).
-// Remembers where the stack came from and whether that slot ended up empty —
-// used to decide true-swap vs cursor-swap when dropping onto a different item.
-function pickupFromSlot(i, half) {
-  const s = inventory.slots[i];
+// Pick up from container slot i (half = right-click: take half the stack).
+function pickupFromSlot(container, i, half) {
+  const s = container.get(i);
   if (!s) return;
   const take = half ? Math.ceil(s.count / 2) : s.count;
   heldStack = { desc: { ...s.desc }, count: take };
   s.count -= take;
-  heldOrigin = i;
+  heldOrigin = { container, i };
   heldOriginEmptied = s.count <= 0;
-  if (s.count <= 0) inventory.slots[i] = null;
+  if (s.count <= 0) container.set(i, null);
   afterSlotChange();
 }
 
-// Place / merge / swap the held stack into inventory slot i.
-function placeHeldIntoSlot(i) {
+// Place / merge / swap the held stack into container slot i.
+function placeHeldIntoSlot(container, i) {
   if (!heldStack) return;
-  const s = inventory.slots[i];
+  const s = container.get(i);
   if (!s) {
-    inventory.slots[i] = heldStack;
+    container.set(i, heldStack);
     heldStack = null;
   } else if (sameDesc(s.desc, heldStack.desc)) {
     const max = maxStack(s.desc);
@@ -1487,17 +1510,19 @@ function placeHeldIntoSlot(i) {
     s.count += take;
     heldStack.count -= take;
     if (heldStack.count <= 0) heldStack = null;
-  } else if (heldOrigin !== null && heldOriginEmptied && i !== heldOrigin) {
+  } else if (heldOrigin && heldOriginEmptied &&
+             !(heldOrigin.container === container && heldOrigin.i === i)) {
     // True swap: the held stack came from a slot that is now empty (the whole
     // stack was picked up), so drop it there and bring the target's stack to
-    // the cursor — the intuitive "swap two slots" drag & drop.
-    inventory.slots[heldOrigin] = s;
-    inventory.slots[i] = heldStack;
+    // the cursor — the intuitive "swap two slots" drag & drop. Works across
+    // containers too (inventory ↔ chest).
+    heldOrigin.container.set(heldOrigin.i, s);
+    container.set(i, heldStack);
     heldStack = s;
   } else {
     // Cursor swap: the origin slot still has contents (e.g. a split stack),
     // so it keeps them and the target's stack goes to the cursor.
-    inventory.slots[i] = heldStack;
+    container.set(i, heldStack);
     heldStack = s;
   }
   heldOrigin = null;
@@ -1506,11 +1531,11 @@ function placeHeldIntoSlot(i) {
 }
 
 // Right-click while holding: place a single item from the held stack.
-function placeOneHeldIntoSlot(i) {
+function placeOneHeldIntoSlot(container, i) {
   if (!heldStack) return;
-  const s = inventory.slots[i];
+  const s = container.get(i);
   if (!s) {
-    inventory.slots[i] = { desc: { ...heldStack.desc }, count: 1 };
+    container.set(i, { desc: { ...heldStack.desc }, count: 1 });
     heldStack.count -= 1;
     if (heldStack.count <= 0) heldStack = null;
     afterSlotChange();
@@ -1534,19 +1559,22 @@ function returnHeldStack() {
   heldOriginEmptied = false;
 }
 
-// Common follow-up for any slot change: sound, save, re-render.
+// Common follow-up for any slot change: sound, save, re-render. While the
+// chest screen is showing it is the one that gets refreshed; the (hidden)
+// inventory re-renders itself when it is opened next.
 function afterSlotChange() {
   audio.uiClick();
   doSave(false);
   renderHotbar(); // the survival hotbar follows the inventory's slot order
-  renderInventory();
+  if (chestOpen) renderChestUI();
+  else renderInventory();
 }
 
 // --- Cursor ghost -------------------------------------------------------------
 
 // Render the floating "stack on the cursor" ghost (icon + count).
 function updateCursorGhost() {
-  if (!heldStack || !inventoryOpen) {
+  if (!heldStack || (!inventoryOpen && !chestOpen)) {
     invCursorEl.style.display = 'none';
     return;
   }
@@ -1569,45 +1597,50 @@ function updateCursorGhost() {
 document.addEventListener('mousemove', (e) => {
   lastMouseX = e.clientX;
   lastMouseY = e.clientY;
-  if (heldStack && inventoryOpen) {
+  if (heldStack && (inventoryOpen || chestOpen)) {
     invCursorEl.style.left = e.clientX + 'px';
     invCursorEl.style.top = e.clientY + 'px';
   }
 });
 
 // --- Slot event wiring ---------------------------------------------------------
+// All three handlers are container-generic: `container` is the player
+// inventory wrapper or the open chest's view (see makeSlotEl below).
 
-// Left-press on an inventory slot: pick up if the cursor is empty.
-function onSlotMouseDown(i) {
-  const pickedUp = !heldStack && !!inventory.slots[i];
-  if (pickedUp) pickupFromSlot(i, false);
-  pressState = { originSlot: i, pickedUp };
+// Left-press on a slot: pick up if the cursor is empty.
+function onSlotMouseDown(container, i) {
+  const pickedUp = !heldStack && !!container.get(i);
+  if (pickedUp) pickupFromSlot(container, i, false);
+  pressState = { originSlot: i, originContainer: container, pickedUp };
 }
 
-// Left-release on an inventory slot: place the held stack — unless it was just
+// Left-release on a slot: place the held stack — unless it was just
 // picked up on this same press (that's click-to-hold, not a drop).
-function onSlotMouseUp(i) {
+function onSlotMouseUp(container, i) {
   if (!pressState) return;
-  if (heldStack && !(pressState.pickedUp && i === pressState.originSlot)) {
-    placeHeldIntoSlot(i);
+  const justPickedUp = pressState.pickedUp && i === pressState.originSlot &&
+                       pressState.originContainer === container;
+  if (heldStack && !justPickedUp) {
+    placeHeldIntoSlot(container, i);
   }
   pressState = null;
 }
 
-// Right-click on an inventory slot: split in half (empty cursor) or place one.
-function onSlotContextMenu(i) {
-  if (!heldStack && inventory.slots[i]) {
-    pickupFromSlot(i, true); // pick up half the stack
+// Right-click on a slot: split in half (empty cursor) or place one.
+function onSlotContextMenu(container, i) {
+  if (!heldStack && container.get(i)) {
+    pickupFromSlot(container, i, true); // pick up half the stack
   } else if (heldStack) {
-    placeOneHeldIntoSlot(i); // place a single item
+    placeOneHeldIntoSlot(container, i); // place a single item
   }
 }
 
 // Release outside any slot: the stack stays on the cursor (Minecraft behavior).
 document.addEventListener('mouseup', () => { pressState = null; });
 
-// Right-click anywhere in the inventory menu must not open the browser menu.
+// Right-click anywhere in the inventory / chest menu must not open the browser menu.
 document.getElementById('inventory-menu').addEventListener('contextmenu', (e) => e.preventDefault());
+document.getElementById('chest-menu').addEventListener('contextmenu', (e) => e.preventDefault());
 
 // --- Armor slot interaction (Piece K4) ----------------------------------------
 
@@ -1705,10 +1738,11 @@ function makeArmorSlotEl(a) {
   return slot;
 }
 
-// Build one inventory-slot cell (slot index i) with icon, count and the
-// drag & drop / split wiring. Empty slots render as empty cells.
-function makeInventorySlotEl(i, isSelected = false) {
-  const s = inventory.slots[i];
+// Build one slot cell from any container (player inventory or an open chest)
+// with icon, count and the drag & drop / split wiring. Empty slots render as
+// empty cells.
+function makeSlotEl(container, i, isSelected = false) {
+  const s = container.get(i);
   const slot = document.createElement('div');
   slot.className = 'inv-slot' + (isSelected ? ' hotbar-selected' : '');
   if (s) {
@@ -1730,10 +1764,10 @@ function makeInventorySlotEl(i, isSelected = false) {
     slot.title = 'Empty slot';
   }
   slot.addEventListener('mousedown', (e) => {
-    if (e.button === 0) { e.preventDefault(); onSlotMouseDown(i); }
+    if (e.button === 0) { e.preventDefault(); onSlotMouseDown(container, i); }
   });
-  slot.addEventListener('mouseup', (e) => { if (e.button === 0) onSlotMouseUp(i); });
-  slot.addEventListener('contextmenu', (e) => { e.preventDefault(); onSlotContextMenu(i); });
+  slot.addEventListener('mouseup', (e) => { if (e.button === 0) onSlotMouseUp(container, i); });
+  slot.addEventListener('contextmenu', (e) => { e.preventDefault(); onSlotContextMenu(container, i); });
   return slot;
 }
 
@@ -1999,13 +2033,13 @@ function renderInventory() {
   // Main grid: slots 9–35 (27 cells), in slot order.
   invGridEl.innerHTML = '';
   for (let i = HOTBAR_SLOTS; i < inventory.slots.length; i++) {
-    invGridEl.appendChild(makeInventorySlotEl(i));
+    invGridEl.appendChild(makeSlotEl(playerContainer, i));
   }
 
   // Hotbar row: slots 0–8. The currently selected belt slot is highlighted.
   invHotbarEl.innerHTML = '';
   for (let i = 0; i < HOTBAR_SLOTS; i++) {
-    invHotbarEl.appendChild(makeInventorySlotEl(i, i === selectedIndex));
+    invHotbarEl.appendChild(makeSlotEl(playerContainer, i, i === selectedIndex));
   }
 
   // Hint line: tells the player what a click will do right now.
@@ -2063,12 +2097,91 @@ document.getElementById('btn-inv-sort').addEventListener('click', () => {
   renderInventory();
 });
 
-// E toggles the inventory (while playing / while it is open).
+// ---------------------------------------------------------------------------
+// Chest storage screen (Piece L2): right-click a chest block to open it.
+// Chest slots render on top (27, or 54 for a double chest), the player
+// inventory below — the same click/drag cursor model as the inventory. All
+// slot operations go through the shared container-generic handlers, so moving
+// items writes straight into the chest's store(s).
+// ---------------------------------------------------------------------------
+const chestEl = document.getElementById('chest-menu');
+const chestGridEl = document.getElementById('chest-grid');
+const chestInvEl = document.getElementById('chest-inv');
+const chestGridSubtitleEl = document.getElementById('chest-grid-subtitle');
+const chestSummaryEl = document.getElementById('chest-summary');
+const chestHintEl = document.getElementById('chest-hint');
+
+let chestOpen = false;   // is the chest screen showing?
+let chestView = null;    // live container over the open chest's store(s)
+let chestDouble = false; // two adjacent chests merged (54 slots)
+
+function renderChestUI() {
+  if (!chestOpen || !chestView) return;
+
+  // Chest slots on top: 27 for a single chest, 54 for a double chest.
+  chestGridEl.innerHTML = '';
+  let used = 0;
+  for (let i = 0; i < chestView.length; i++) {
+    if (chestView.get(i)) used++;
+    chestGridEl.appendChild(makeSlotEl(chestView, i));
+  }
+
+  // Player inventory below: main slots 9–35, then the hotbar row 0–8 (the
+  // selected belt slot is highlighted, same as the E-menu).
+  chestInvEl.innerHTML = '';
+  for (let i = HOTBAR_SLOTS; i < inventory.slots.length; i++) {
+    chestInvEl.appendChild(makeSlotEl(playerContainer, i));
+  }
+  for (let i = 0; i < HOTBAR_SLOTS; i++) {
+    chestInvEl.appendChild(makeSlotEl(playerContainer, i, i === selectedIndex));
+  }
+
+  chestGridSubtitleEl.textContent = chestDouble ? 'Double Chest' : 'Chest';
+  chestSummaryEl.textContent = `${used} / ${chestView.length} slots used`;
+  chestHintEl.textContent = heldStack
+    ? `Holding ${heldStack.count}× ${descName(heldStack.desc)} — click a slot to place it, right-click to place one, Esc to put it back`
+    : 'Click a slot to pick up a stack, click another to place or swap. Drag & drop works too. Right-click splits a stack in half.';
+
+  updateCursorGhost();
+}
+
+function openChest(x, y, z) {
+  if (state !== 'playing') return;
+  if (world.getBlock(x, y, z) !== CHEST) return;
+  const stores = resolveChestStores(chestStore, world, x, y, z);
+  chestView = makeChestView(stores);
+  chestDouble = stores.length === 2;
+  chestOpen = true;
+  pressState = null; // never reopen mid-press
+  renderChestUI();
+  setState('paused');
+  audio.uiClick();
+  if (document.pointerLockElement) document.exitPointerLock(); // let clicks reach the buttons
+}
+
+function closeChest() {
+  if (!chestOpen) return;
+  chestOpen = false;
+  returnHeldStack(); // the stack on the cursor goes back into the inventory
+  chestView = null;
+  chestDouble = false;
+  renderHotbar();    // a returned stack may have changed the belt
+  setState('playing');
+  player.requestLock(); // best effort; no-drag mouse look works without it
+  audio.uiClick();
+  doSave(false); // persist moved items immediately
+}
+
+document.getElementById('btn-chest-close').addEventListener('click', closeChest);
+
+// E toggles the inventory (while playing / while it is open). It also closes
+// an open chest screen (Piece L2).
 window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() !== 'e' || e.ctrlKey || e.metaKey) return;
   if (document.activeElement === chatInput) return;
   if (state === 'playing') openInventory();
   else if (state === 'paused' && inventoryOpen) closeInventory();
+  else if (state === 'paused' && chestOpen) closeChest();
 });
 
 // ---------------------------------------------------------------------------
@@ -2185,9 +2298,9 @@ function respawn() {
 document.getElementById('btn-respawn').addEventListener('click', respawn);
 
 // Esc pauses / resumes. While a settings/help panel is open it closes that
-// panel first, and while the inventory is open it puts a held stack back
-// first, then closes the inventory. (While the chat input is open it
-// swallows Esc itself.)
+// panel first, while the inventory is open it puts a held stack back first,
+// then closes the inventory, and while the chest screen is open it does the
+// same with the chest. (While the chat input is open it swallows Esc itself.)
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (state === 'playing') pauseGame();
@@ -2196,6 +2309,9 @@ window.addEventListener('keydown', (e) => {
       if (craftPickerCell !== null) closeCraftPicker(); // cancel ingredient picking
       else if (heldStack !== null) { returnHeldStack(); renderHotbar(); renderInventory(); } // put the held stack back
       else closeInventory();
+    } else if (chestOpen) {
+      if (heldStack !== null) { returnHeldStack(); renderHotbar(); renderChestUI(); } // put the held stack back
+      else closeChest();
     } else resumeGame();
   }
   else if (state === 'menu' && menuPanel !== 'main') showPanel('main');
