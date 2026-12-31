@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { World, CHUNK_SIZE, WORLD_HEIGHT, buildChunkGeometry } from './world.js';
+import { World, CHUNK_SIZE, WORLD_HEIGHT, buildChunkGeometry, biomeAt, BIOME_PLAINS, BIOME_FOREST, BIOME_DESERT } from './world.js';
 import { Player } from './player.js';
 import { raycastVoxel, BlockHighlight } from './raycast.js';
 import { CrackOverlay, ParticleBurst } from './effects.js';
-import { AIR, WATER, CHEST, getBlock, getHardness, isSolid, isPlant, placeableBlocks } from './blocks.js';
+import { AIR, WATER, CHEST, COAL_ORE, IRON_ORE, GOLD_ORE, getBlock, getHardness, isSolid, isPlant, placeableBlocks } from './blocks.js';
 import { saveGame, loadSave } from './save.js';
 import {
   loadWorldsIndex, saveWorldsIndex, getActiveWorld, findWorldBySeed,
@@ -511,6 +511,18 @@ function heldItemDamage() {
   return itemDamage(def);
 }
 
+// M4b: what the player is holding RIGHT NOW, for the mob_kill goal event —
+// 'hands' or the tool type ('sword'/'axe'/'pickaxe'/'shovel'). Same empty/
+// absent-slot rule as heldItemDamage.
+function heldWeaponName() {
+  const s = selectedSlot();
+  if (!s || s.desc.kind !== 'item') return 'hands';
+  const def = getItem(s.desc.key);
+  if (!def || def.kind !== 'tool') return 'hands';
+  if (gameMode !== 'creative' && s.count <= 0) return 'hands';
+  return def.type;
+}
+
 // ---------------------------------------------------------------------------
 // Restore a previous save (if any): block edits + player state.
 // Chunks marked dirty by the edits are rebuilt automatically in the main loop.
@@ -869,6 +881,17 @@ const particles = new ParticleBurst(scene);
 const mobManager = new MobManager(scene, world, particles, audio);
 let lastDaylight = 1; // refreshed each frame from the sky system
 
+// M4b: goal-tracking state. Biome discovery is throttled (every 2 s) and only
+// fires when the biome CHANGES — the first check records the spawn biome.
+// Night survival: nightActive latches when daylight drops below 0.25 and
+// clears (with a `night_survived` event) when daylight climbs back above
+// 0.75 — only while playing, and reset on death (a night you died in wasn't
+// survived).
+const BIOME_NAMES = { [BIOME_PLAINS]: 'plains', [BIOME_FOREST]: 'forest', [BIOME_DESERT]: 'desert' };
+let biomeCheckT = 0;
+let lastBiome = -1;
+let nightActive = false;
+
 // --- Hostile mobs (Piece M1): the Krag ---------------------------------------
 // Creative worlds are peaceful: no Krags spawn at all.
 mobManager.hostileMobs = gameMode === 'survival';
@@ -891,6 +914,9 @@ mobManager.onPlayerMelee = (krag) => {
 // Krag drops: hide (1-2, always) + claw (40%). Straight into the inventory —
 // there are no world item entities; mining and kills alike feed the slots.
 mobManager.onMobDeath = (mob) => {
+  // M4b: combat goals — every kill (Blop or Krag) counts, tagged with the
+  // weapon held at the moment of death.
+  goals.record('mob_kill', { kind: mob.kind, weapon: heldWeaponName() });
   if (mob.kind !== 'krag') return;
   const wants = 1 + (Math.random() < 0.5 ? 1 : 0);
   const got = inventory.itemAdd('krag_hide', wants);
@@ -990,6 +1016,10 @@ function updateBreaking(dt) {
   if (breaking.progress >= 1) {
     world.setBlock(breaking.x, breaking.y, breaking.z, AIR, true); // record: player edit
     network.sendEdit(breaking.x, breaking.y, breaking.z, AIR);
+    // M4b: mining goals — ores count the moment the block breaks.
+    if (id === COAL_ORE) goals.record('ore_mined', { ore: 'coal' });
+    else if (id === IRON_ORE) goals.record('ore_mined', { ore: 'iron' });
+    else if (id === GOLD_ORE) goals.record('ore_mined', { ore: 'gold' });
     if (isCollectible(id)) {
       // Mining collects the block into a slot. If the inventory is completely
       // full the item is lost (with a toast) — Piece K1 decision.
@@ -1063,6 +1093,7 @@ function placeBlock(t = target) {
   }
 
   world.setBlock(px, py, pz, selId, true); // record: player edit
+  goals.record('block_placed', { id: selId, y: py }); // M4b: building goals
   if (gameMode === 'survival') { inventory.remove(selId, 1); renderHotbar(); }
   network.sendEdit(px, py, pz, selId);
   audio.place(selId);
@@ -2041,6 +2072,8 @@ function doCraft() {
   const out = recipe.output;
   if (out.kind === 'block') inventory.add(out.id, out.count);
   else inventory.itemAdd(out.key, out.count);
+  // M4b: crafting goals (tool-tier milestones read the output desc).
+  goals.record('item_crafted', out);
   // Survival ingredients were consumed when placed, so crafting just clears
   // the grid; creative's grid was never consumed either.
   craftGrid.fill(null);
@@ -2405,6 +2438,7 @@ health.onHeal = renderHearts;
 health.onDeath = (source) => {
   audio.death();
   renderHearts();
+  nightActive = false; // M4b: a night you died in wasn't survived
   let reason = DEATH_REASONS[source] || DEATH_REASONS.generic;
   // M3 No Mercy: everything you carried scatters at the spot you died —
   // go get it back before it despawns (5 minutes). Peaceful worlds keep it.
@@ -2568,6 +2602,22 @@ function animate() {
     renderBubbles();
     mobManager.update(dt, player.position, lastDaylight);
     drops.update(dt, player.position); // M3: dropped-item physics + pickup
+    // M4b: biome discovery — throttled to every 2 s; records only on change.
+    biomeCheckT -= dt;
+    if (biomeCheckT <= 0) {
+      biomeCheckT = 2;
+      const b = biomeAt(Math.floor(player.position.x), Math.floor(player.position.z), world.seed);
+      if (b !== lastBiome) {
+        lastBiome = b;
+        goals.record('biome_discovered', { biome: BIOME_NAMES[b] });
+      }
+    }
+    // M4b: night-survival goal (see the state-var comment above).
+    if (lastDaylight < 0.25) nightActive = true;
+    else if (nightActive && lastDaylight > 0.75) {
+      nightActive = false;
+      goals.record('night_survived', {});
+    }
     // Stream chunks in/out around the player (time-budgeted, no hitches).
     world.updateStreaming(player.position.x, player.position.z, 5);
   } else if (state === 'dead') {
