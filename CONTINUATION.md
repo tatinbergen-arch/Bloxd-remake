@@ -51,6 +51,15 @@ It is a learning project built in small, testable pieces.
   request; do not re-add without asking.
 - The user declined launching apps on their machine without asking.
 - The game is **not finished** — never describe it as "done". Keep building.
+- **Operational autonomy vs. design consultation (clarified Dec 31).** The
+  user granted broad rights so the assistant does NOT have to keep asking
+  permission for *operational* actions — editing files, committing, pushing,
+  running tests, browser verification, restarting the local server, etc. Make
+  those calls and record them. BUT the user MUST still be consulted on game
+  *design* decisions — the goal of the game, its direction, major features,
+  and anything that shapes "what the game is" (e.g. the upcoming M4
+  goals/milestones design). The rights grant is NOT licence to decide game
+  direction unilaterally.
 
 ---
 
