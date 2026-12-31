@@ -276,6 +276,24 @@ export class AudioEngine {
     this._toneHit(ctx, t + 2.15, { dur: 0.25, type: 'sine', freq: 990, freqTo: 1980, peak: 0.08 });
   }
 
+  // The Warden's swipe (M5c1): an upward "inhale" noise swell (the windup),
+  // then a descending whoosh as the arms slam, over a brief low growl.
+  bossSwipe() {
+    const ctx = this._ensureCtx(); if (!ctx) return;
+    const t = ctx.currentTime;
+    this._noiseHit(ctx, t, { dur: 0.3, filterType: 'bandpass', freq: 300, freqTo: 900, q: 1.2, peak: 0.10 });
+    this._noiseHit(ctx, t + 0.32, { dur: 0.28, filterType: 'bandpass', freq: 1200, freqTo: 200, q: 1.0, peak: 0.16 });
+    this._toneHit(ctx, t + 0.3, { dur: 0.35, type: 'sawtooth', freq: 70, freqTo: 45, peak: 0.10 });
+  }
+
+  // The Warden's swipe lands (M5c1): a heavy impact — low thud + noise burst.
+  bossImpact() {
+    const ctx = this._ensureCtx(); if (!ctx) return;
+    const t = ctx.currentTime;
+    this._toneHit(ctx, t, { dur: 0.25, type: 'sine', freq: 90, freqTo: 35, peak: 0.22 });
+    this._noiseHit(ctx, t, { dur: 0.2, filterType: 'lowpass', freq: 800, freqTo: 150, q: 0.7, peak: 0.18 });
+  }
+
   // Taking damage: a low thud with a short grunt-like blip on top.
   hurt() {
     const ctx = this._ensureCtx(); if (!ctx) return;

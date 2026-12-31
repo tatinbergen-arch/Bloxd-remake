@@ -34,7 +34,8 @@ exact next task.
 > M5 (final boss = win condition) per the M-track plan in section 4.** M5
 > design was consulted with the user (Dec 31) and is FULLY RESOLVED — see the
 > M5 section in section 4. M5a (Ruined Gate site) + M5b (summon interaction,
-> Gate Warden rises) are DONE + browser-verified; next M5c (combat + health bar).
+> Gate Warden rises) + M5c1 (phase-1 melee combat + health bar) are DONE +
+> browser-verified; next M5c2 (phase 2 projectiles/minions + phase 3 enrage).
 
 ---
 
@@ -917,8 +918,10 @@ settings) sit between.
     can later become "the entrance to a dimension" so no work is wasted.)
   - **Piece breakdown**: **M5a** Ruined Gate site generation (DONE — below);
     **M5b** summon interaction (RMB on rune → boss rises, `boss_summoned`,
-    teaser flags removed); **M5c** boss entity + multi-phase combat + health
-    bar (`src/boss.js`); **M5d** defeat → victory screen + run stats +
+    teaser flags removed) (DONE — below); **M5c** boss combat, split per user
+    into **M5c1** phase-1 melee + on-screen health bar (DONE — below) and
+    **M5c2** phase 2 (projectiles + minor Krags at 60% HP) + phase 3 enrage
+    (at 25% HP); **M5d** defeat → victory screen + run stats +
     `boss_defeated`/`boss_slayer` + per-world completed flag + re-summon loot;
     **M5e** polish (summon sequence, death effects).
   - **M5a DONE + browser-verified**: `RUNE_STONE` block (id 19, unbreakable,
@@ -964,6 +967,33 @@ settings) sit between.
      Summoning" toast fires; re-summon guard prevents duplicates; zero console
      errors. NOTE: the boss is transient (NOT saved) — defeat/persistence is
      M5d. Combat AI (phases, attacks, health bar) is M5c.
+   - **M5c1 DONE + browser-verified (Dec 31)**: phase-1 melee combat + health
+     bar. Tuning per user ("Make it harder"): `BOSS_HP = 180`, swipe = 8 dmg
+     (4 hearts) + strong knockback (strength 7.5, lift 4.2). `src/boss.js`
+     combat AI: `anchor` = summon spot; aggro < 26, disengage > 46, leash 34
+     from anchor; chase speed 3.6 (player 5.2 — kiteable but pressured);
+     hover altitude tracks `terrainHeight(x,z,seed) + 1.8` (smooth lerp) so it
+     floats over terrain while chasing; smooth yaw facing (`atan2(-dx,-dz)`);
+     swipe state machine windup 0.45s → strike 0.22s → recover 0.5s, `SWIPE_CD
+     = 2.0`, `SWIPE_RANGE = 4.4`; the hit only lands if the player is still
+     within range+0.8 AND in front (facing dot > 0.1) — dodgeable by stepping
+     out or circling behind. Arm animation follows the state machine (pull
+     back → slam → ease back). `mobs.js`: `spawnBoss` wires `boss.onStrike` →
+     `MobManager.onBossMelee` + `boss.audio`. `audio.js`: `bossSwipe()`
+     (windup swell + descending whoosh + low growl) + `bossImpact()` (heavy
+     thud). main.js: `onBossMelee` handler (damage + knockback + impact sound,
+     no i-frames — the swipe CD paces it); `updateBossBar()` called every frame
+     in `animate()` — shows `#boss-bar` while a boss is alive within 80 blocks,
+     fill width = hp/maxHp %; death reason "The Gate Warden crushed you."
+     index.html/styles.css: `#boss-bar` (top-center, violet #a05ad0 accent,
+     340px track) inside `#hud`, hidden with `body:not(.playing)`. Verified:
+     summon → rise → aggro at 10.6 blocks → chase closes to ~3-4 → windup →
+     strike lands 8 dmg (source 'boss', onDamage hook fires) → knockback shoves
+     player (~0.5 block) → recover → repeat at ~3.2s cadence; running 60+
+     blocks away → disengage (combat=false) + drifts home at 2.88 b/s toward
+     anchor; health bar shows "The Gate Warden" + tracks HP; zero console
+     errors. NOTE: player died in the first live test (2 swipes ≈ lethal at
+     close range) — the fight is genuinely dangerous, as tuned.
 
 **Open decision points — RESOLVED (Dec 30):**
 - Creative mode: user chose the **unified 9-slot hotbar** (same as survival;
@@ -1229,7 +1259,8 @@ The assistant verifies programmatically in the **in-app browser** via
   save v3 `drops` pack, scatter-on-death, pickup, 300 s despawn). Full
   breakdown in section 4.
   Remaining M-track: **M5 final boss** (in progress — design resolved Dec 31,
-  M5a Ruined Gate site + M5b summon interaction DONE; next M5c combat + health bar).
+  M5a Ruined Gate site + M5b summon interaction + M5c1 phase-1 melee combat +
+  health bar DONE; next M5c2 phase 2/3, then M5d victory + M5e polish).
 - ~~**M4 goals/milestones**~~ — **COMPLETE (M4a `2aa5851` + M4b `a44fba1` +
   M4c `15e5ca6` + M4d `a6cb5a5`)**: multiple tracks (combat / mining /
   building / exploration / final-boss-last), optional flavor, progress + toast

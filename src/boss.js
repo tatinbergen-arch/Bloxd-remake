@@ -8,12 +8,14 @@
 // sides; a halo of small rune-blocks circles the core; tapered obsidian
 // fragments drift beneath. It is the guardian of the Ruined Gate.
 //
-// M5b scope (this piece): the visual construct + the summon RISE animation +
-// idle hover animation + hurt/flash. The multi-phase combat AI (melee swipes,
-// minion spawns, projectiles, enrage) and the on-screen health bar land in
-// M5c. The boss is registered in MobManager.mobs so player pokes (attackRay +
-// hurt) work unchanged, but MobManager must NOT despawn it when the player
-// walks away (see the `kind === 'boss'` guard in mobs.js).
+// M5c1 scope (this piece): phase-1 melee combat — the Warden guards the gate,
+// aggos + chases + swipes at a nearby player (windup → slam → recover, with a
+// leash so the fight stays at the gate), and gives up + drifts home when the
+// player runs far. It hovers over the terrain while chasing. The on-screen
+// health bar is driven by main.js. Phase 2 (projectiles + minor Krags) and
+// phase 3 (enrage) land in M5c2. The boss is registered in MobManager.mobs so
+// player pokes (attackRay + hurt) work unchanged, but MobManager must NOT
+// despawn it when the player walks away (see the `kind === 'boss'` guard).
 //
 // The boss is transient like every other mob — it is NOT saved. Whether it has
 // been defeated (and how many times it has been re-summoned) is persisted with
@@ -21,11 +23,23 @@
 // ---------------------------------------------------------------------------
 
 import * as THREE from 'three';
+import { terrainHeight } from './world.js';
 
-export const BOSS_HP = 120;              // tuned for a multi-phase fight (M5c)
+export const BOSS_HP = 180;              // "hard" tuning (user, Dec 31)
 export const RISE_DURATION = 2.6;        // seconds for the summon rise
+export const BOSS_MELEE_DAMAGE = 8;      // 4 hearts per swipe (hard)
 
-const GRAVITY = 24;
+// --- combat tuning (M5c1 — phase 1 melee) ----------------------------------
+const BOSS_SPEED = 3.6;        // chase speed (player runs 5.2 — presses but is kiteable)
+const AGGRO_RANGE = 26;        // the Warden notices the player within this
+const DISENGAGE_RANGE = 46;    // ...and gives up / returns to the gate beyond this
+const LEASH_RANGE = 34;        // never chases further than this from its anchor
+const SWIPE_RANGE = 4.4;       // starts a swipe when the player is within this
+const SWIPE_CD = 2.0;          // seconds between swipes
+const HOVER_OFFSET = 1.8;      // feet hover this far above the ground in combat
+const WINDUP_DUR = 0.45;       // telegraph — arms raise and pull back
+const STRIKE_DUR = 0.22;       // the slam itself (the hit lands at its start)
+const RECOVER_DUR = 0.5;       // arms return to the hanging pose
 
 // --- procedural textures (same pixel-art family as the block atlas) ---------
 
@@ -113,6 +127,17 @@ export class Boss {
     this.flashT = 0;
     this.knockbackT = 0;
     this.knockbackV = { x: 0, z: 0 };
+
+    // Combat state (M5c1 — phase 1 melee). `anchor` is where it was summoned
+    // (the gate altar): the Warden guards it and never chases past the leash.
+    this.anchor = { x, z };
+    this.combat = false;       // true while actively hunting the player
+    this.facingYaw = 0;        // smoothed yaw — the construct faces the player
+    this.attackPhase = null;   // null | 'windup' | 'strike' | 'recover'
+    this.attackT = 0;
+    this.attackCd = 0;         // swipe cooldown
+    this.onStrike = null;      // (boss) => void — set by MobManager (hurts player)
+    this.audio = null;         // set by MobManager (swipe whoosh)
 
     // --- palette: obsidian + violet rune-energy ------------------------------
     const base = { h: 255, s: 0.16, l: 0.17 };
@@ -291,9 +316,7 @@ export class Boss {
         this.position.y = this.targetY;
       }
     } else if (this.state === 'idle') {
-      // Gentle hover bob + drift (the construct is alive, never perfectly still).
-      this.bobPhase += dt * 1.4;
-      this.position.y = this.targetY + Math.sin(this.bobPhase) * 0.12;
+      this._combatAI(dt, world, playerPos);
     }
 
     // Knockback shove (horizontal).
@@ -305,6 +328,104 @@ export class Boss {
 
     this._animate(dt);
     this.group.position.copy(this.position);
+    this.group.rotation.y = this.facingYaw;
+  }
+
+  // Phase-1 melee AI (M5c1): guard the anchor, aggro + chase + swipe when the
+  // player is close, give up and drift home when they run far. Hover altitude
+  // tracks the terrain so the construct floats over whatever it crosses.
+  _combatAI(dt, world, playerPos) {
+    const dx = playerPos.x - this.position.x;
+    const dz = playerPos.z - this.position.z;
+    const dist = Math.hypot(dx, dz);
+
+    // Aggro / disengage.
+    if (!this.combat && dist < AGGRO_RANGE) {
+      this.combat = true;
+      this.attackCd = 0.6; // a beat before the first swipe lands
+    } else if (this.combat && dist > DISENGAGE_RANGE) {
+      this.combat = false;
+      this.attackPhase = null;
+      this.attackCd = 0;
+    }
+
+    // Face the player (smooth yaw). The construct's front is -Z.
+    const targetYaw = Math.atan2(-dx, -dz);
+    this.facingYaw = this._lerpAngle(this.facingYaw, targetYaw, dt * 4);
+
+    // Movement.
+    let moveX = 0, moveZ = 0;
+    if (this.combat) {
+      // Chase — but leash to the anchor so the fight stays at the gate.
+      if (dist > SWIPE_RANGE * 0.7) {
+        const nx = dx / (dist || 1), nz = dz / (dist || 1);
+        const npx = this.position.x + nx * BOSS_SPEED * dt;
+        const npz = this.position.z + nz * BOSS_SPEED * dt;
+        const dAnchor = Math.hypot(npx - this.anchor.x, npz - this.anchor.z);
+        if (dAnchor <= LEASH_RANGE) { moveX = nx * BOSS_SPEED; moveZ = nz * BOSS_SPEED; }
+      }
+      if (this.attackPhase) { moveX *= 0.3; moveZ *= 0.3; } // committed to a swing
+    } else {
+      // Guard: drift back toward the anchor if it wandered off.
+      const ax = this.anchor.x - this.position.x;
+      const az = this.anchor.z - this.position.z;
+      const aDist = Math.hypot(ax, az);
+      if (aDist > 1.5) {
+        moveX = (ax / aDist) * BOSS_SPEED * 0.8;
+        moveZ = (az / aDist) * BOSS_SPEED * 0.8;
+      }
+    }
+    this.position.x += moveX * dt;
+    this.position.z += moveZ * dt;
+
+    // Hover altitude: feet hover above the terrain (smoothly). At the gate the
+    // terrain equals baseY, so this blends seamlessly with the rise.
+    const groundY = terrainHeight(
+      Math.floor(this.position.x), Math.floor(this.position.z), world.seed);
+    this.bobPhase += dt * 1.4;
+    const hoverY = groundY + HOVER_OFFSET + Math.sin(this.bobPhase) * 0.12;
+    this.position.y += (hoverY - this.position.y) * Math.min(1, dt * 3);
+
+    // Attack timing.
+    if (this.attackCd > 0) this.attackCd -= dt;
+    if (this.attackPhase === null) {
+      if (this.combat && this.attackCd <= 0 && dist < SWIPE_RANGE) {
+        this.attackPhase = 'windup';
+        this.attackT = 0;
+        if (this.audio) this.audio.bossSwipe(); // telegraph whoosh
+      }
+    } else {
+      this.attackT += dt;
+      if (this.attackPhase === 'windup' && this.attackT >= WINDUP_DUR) {
+        this.attackPhase = 'strike';
+        this.attackT = 0;
+        this._tryStrike(dx, dz, dist);
+      } else if (this.attackPhase === 'strike' && this.attackT >= STRIKE_DUR) {
+        this.attackPhase = 'recover';
+        this.attackT = 0;
+      } else if (this.attackPhase === 'recover' && this.attackT >= RECOVER_DUR) {
+        this.attackPhase = null;
+        this.attackT = 0;
+        this.attackCd = SWIPE_CD;
+      }
+    }
+  }
+
+  // The moment of the slam: hit only if the player is still close AND in front.
+  _tryStrike(dx, dz, dist) {
+    if (dist > SWIPE_RANGE + 0.8) return; // they stepped out of range
+    const fx = -Math.sin(this.facingYaw), fz = -Math.cos(this.facingYaw);
+    const len = Math.hypot(dx, dz) || 1;
+    if ((fx * dx + fz * dz) / len < 0.1) return; // player is behind the Warden
+    if (this.onStrike) this.onStrike(this);
+  }
+
+  // Shortest-path angle lerp (wraps at ±π).
+  _lerpAngle(a, b, t) {
+    let d = b - a;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return a + d * Math.min(1, t);
   }
 
   _animate(dt) {
@@ -346,12 +467,32 @@ export class Boss {
     const coreScale = 1 + Math.sin(this.corePulse) * 0.1;
     this.runeCore.scale.setScalar(coreScale);
 
-    // Arms hang and sway gently (M5c will add combat swings).
-    const sway = Math.sin(this.driftPhase * 1.1) * 0.06;
-    this.armL.rotation.z = -0.08 + sway;
-    this.armR.rotation.z = 0.08 - sway;
-    this.armL.rotation.x = Math.sin(this.driftPhase * 0.9) * 0.05;
-    this.armR.rotation.x = Math.sin(this.driftPhase * 0.9 + 1) * 0.05;
+    // Arms: idle sway, or the swipe windup → slam → recover (M5c1). The arm
+    // pivots hang at the shoulders; rotation.x swings them back (-) / forward (+).
+    if (this.attackPhase === 'windup') {
+      const k = Math.min(1, this.attackT / WINDUP_DUR);
+      const a = -1.0 * k; // pull back
+      this.armL.rotation.x = a; this.armR.rotation.x = a;
+      this.armL.rotation.z = -0.08 - 0.25 * k;
+      this.armR.rotation.z = 0.08 + 0.25 * k;
+    } else if (this.attackPhase === 'strike') {
+      const k = Math.min(1, this.attackT / STRIKE_DUR);
+      const a = -1.0 + 2.4 * k; // -1.0 → +1.4: the forward slam
+      this.armL.rotation.x = a; this.armR.rotation.x = a;
+      this.armL.rotation.z = -0.33 + 0.25 * k;
+      this.armR.rotation.z = 0.33 - 0.25 * k;
+    } else if (this.attackPhase === 'recover') {
+      const k = Math.min(1, this.attackT / RECOVER_DUR);
+      const a = 1.4 * (1 - k); // ease back to the hanging pose
+      this.armL.rotation.x = a; this.armR.rotation.x = a;
+      this.armL.rotation.z = -0.08; this.armR.rotation.z = 0.08;
+    } else {
+      const sway = Math.sin(this.driftPhase * 1.1) * 0.06;
+      this.armL.rotation.z = -0.08 + sway;
+      this.armR.rotation.z = 0.08 - sway;
+      this.armL.rotation.x = Math.sin(this.driftPhase * 0.9) * 0.05;
+      this.armR.rotation.x = Math.sin(this.driftPhase * 0.9 + 1) * 0.05;
+    }
 
     // Hit flash: lerp the obsidian materials toward red, then back.
     if (this.flashT > 0) {

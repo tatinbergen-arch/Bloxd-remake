@@ -27,6 +27,7 @@ import { getItem, TIERS, ITEMS, itemIconSVG, armorIconSVG, ARMOR_SLOT_TYPES, ARM
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
 import { MobManager } from './mobs.js';
 import { KRAG_MELEE_DAMAGE } from './krags.js';
+import { BOSS_MELEE_DAMAGE } from './boss.js';
 // J3: Post-processing for bloom effect.
 import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
@@ -1077,6 +1078,18 @@ mobManager.onPlayerMelee = (krag) => {
   const dz = player.position.z - krag.position.z;
   const len = Math.hypot(dx, dz) || 1;
   player.knockbackFrom(dx / len, dz / len);
+};
+
+// The Gate Warden's swipe (Piece M5c1): heavy damage + a strong knockback that
+// hurls the player away. The swipe's own cooldown paces the attacks; the
+// health.onDamage hook drives the hurt sound, red flash and hearts.
+mobManager.onBossMelee = (boss) => {
+  health.damage(BOSS_MELEE_DAMAGE, 'boss');
+  const dx = player.position.x - boss.position.x;
+  const dz = player.position.z - boss.position.z;
+  const len = Math.hypot(dx, dz) || 1;
+  player.knockbackFrom(dx / len, dz / len, 7.5, 4.2); // strong shove + lift
+  if (mobManager.audio) mobManager.audio.bossImpact();
 };
 
 // Krag drops: hide (1-2, always) + claw (40%). Straight into the inventory —
@@ -2552,6 +2565,8 @@ const bubblesEl = document.getElementById('bubbles');
 const flashEl = document.getElementById('damage-flash');
 const deathEl = document.getElementById('death-screen');
 const deathReasonEl = document.getElementById('death-reason');
+const bossBarEl = document.getElementById('boss-bar');       // M5c: boss health bar
+const bossHpFillEl = document.getElementById('boss-hp-fill');
 
 // HUD armor badge (Piece K4): declared here (null until assigned below) so
 // the early startup call to updateArmorReduction() can't hit a TDZ error —
@@ -2616,6 +2631,23 @@ function renderBubbles() {
   }
 }
 
+// Boss health bar (Piece M5c): shown while the Gate Warden is alive and not
+// too far away. The fill width tracks hp/maxHp; the bar hides otherwise.
+let lastBossHpPct = -1;
+function updateBossBar() {
+  const boss = mobManager.mobs.find((m) => m.kind === 'boss');
+  const show = !!boss && Math.hypot(
+    player.position.x - boss.position.x,
+    player.position.z - boss.position.z) < 80;
+  bossBarEl.classList.toggle('hidden', !show);
+  if (!show) { lastBossHpPct = -1; return; }
+  const pct = Math.max(0, Math.ceil((boss.hp / boss.maxHp) * 100));
+  if (pct !== lastBossHpPct) {
+    lastBossHpPct = pct;
+    bossHpFillEl.style.width = pct + '%';
+  }
+}
+
 let flashTimeout = null;
 function flashDamage() {
   flashEl.classList.add('show');
@@ -2627,6 +2659,7 @@ const DEATH_REASONS = {
   fall: 'You hit the ground too hard.',
   drown: 'You drowned.',
   krag: 'You were torn apart by a Krag.',
+  boss: 'The Gate Warden crushed you.',
   generic: 'You died.',
 };
 
@@ -2807,6 +2840,7 @@ function animate() {
     health.update(dt, eyesInWater);
     renderBubbles();
     mobManager.update(dt, player.position, lastDaylight);
+    updateBossBar(); // M5c: keep the boss health bar in sync
     drops.update(dt, player.position); // M3: dropped-item physics + pickup
     // M4b: biome discovery — throttled to every 2 s; records only on change.
     biomeCheckT -= dt;

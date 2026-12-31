@@ -504,6 +504,7 @@ export class MobManager {
     this.kragSpawnT = 4; // first Krag attempt comes a little after start
     // Callbacks (set by main.js):
     this.onPlayerMelee = null; // (krag) => void — damage + knock back the player
+    this.onBossMelee = null;   // (boss) => void — the Gate Warden's swipe lands
     this.onMobDeath = null;    // (mob) => void — roll drops (Krag hide/claw)
   }
 
@@ -637,6 +638,10 @@ export class MobManager {
   spawnBoss(x, y, z) {
     for (const m of this.mobs) if (m.kind === 'boss') return null;
     const boss = new Boss(x, y, z, this._rnd);
+    // Wire the Warden's swipe back to main.js (damages + knocks back the
+    // player) and give it the audio engine for the telegraph whoosh.
+    boss.onStrike = () => { if (this.onBossMelee) this.onBossMelee(boss); };
+    boss.audio = this.audio || null;
     this.scene.add(boss.group);
     this.mobs.push(boss);
     if (this.audio) this.audio.bossSummon();
