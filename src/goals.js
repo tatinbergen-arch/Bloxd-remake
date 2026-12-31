@@ -21,7 +21,7 @@ export const TRACKS = [
   { id: 'mining', name: 'Mining & Progression', icon: '⛏️', color: '#8a9bb0' },
   { id: 'building', name: 'Building', icon: '🏗️', color: '#c98a4b' },
   { id: 'exploration', name: 'Exploration', icon: '🧭', color: '#5aa86e' },
-  { id: 'boss', name: 'The Final Boss', icon: '👹', color: '#a05ad0', teaser: true },
+  { id: 'boss', name: 'The Final Boss', icon: '👹', color: '#a05ad0' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -122,11 +122,11 @@ export const MILESTONES = [
 
   // --- 👹 The Final Boss (last track — completed in M5) -----------------------
   { id: 'boss_summon', track: 'boss', title: 'The Summoning',
-    desc: 'Summon the final boss. (Future update)', type: 'flag',
-    event: 'boss_summoned', teaser: true },
+    desc: 'Summon the Gate Warden at the Ruined Gate.', type: 'flag',
+    event: 'boss_summoned' },
   { id: 'boss_slayer', track: 'boss', title: 'Worldsaver',
-    desc: 'Defeat the final boss and win the game. (Future update)',
-    type: 'flag', event: 'boss_defeated', teaser: true },
+    desc: 'Defeat the Gate Warden and win the game.',
+    type: 'flag', event: 'boss_defeated' },
 ];
 
 // ---------------------------------------------------------------------------

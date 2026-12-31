@@ -3,7 +3,7 @@ import { World, CHUNK_SIZE, WORLD_HEIGHT, buildChunkGeometry, biomeAt, BIOME_PLA
 import { Player } from './player.js';
 import { raycastVoxel, BlockHighlight } from './raycast.js';
 import { CrackOverlay, ParticleBurst } from './effects.js';
-import { AIR, WATER, CHEST, COAL_ORE, IRON_ORE, GOLD_ORE, getBlock, getHardness, isSolid, isPlant, placeableBlocks } from './blocks.js';
+import { AIR, WATER, CHEST, RUNE_STONE, COAL_ORE, IRON_ORE, GOLD_ORE, getBlock, getHardness, isSolid, isPlant, placeableBlocks } from './blocks.js';
 import { saveGame, loadSave } from './save.js';
 import {
   loadWorldsIndex, saveWorldsIndex, getActiveWorld, findWorldBySeed,
@@ -316,6 +316,11 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get drops() { return drops; }, // Piece M3 test hook: dropped-item manager
   get goals() { return goals; }, // Piece M4 test hook: goal tracker (data layer)
   get gateSite() { return gateSite(world.seed); }, // Piece M5a test hook: boss-site location
+  get boss() { // Piece M5b test hook: the active Gate Warden (or null)
+    for (const m of mobManager.mobs) if (m.kind === 'boss') return m;
+    return null;
+  },
+  summonBoss: () => summonBoss(), // Piece M5b test hook: trigger the summon
   get goalsOpen() { return goalsOpen; }, // Piece M4c test hook: goals panel state
   openGoals: () => openGoals(), // Piece M4c test hook
   closeGoals: () => closeGoals(), // Piece M4c test hook
@@ -1091,6 +1096,25 @@ mobManager.onMobDeath = (mob) => {
   renderHotbar();
 };
 
+// --- The Ruined Gate: summoning the final boss (Piece M5b) -------------------
+// Right-clicking a rune stone (RUNE_STONE) at the gate summons the Gate
+// Warden. The boss spawns sunken below the altar and rises (boss.summon()).
+// If a boss is already active the gate is silent. Defeat → victory + re-summon
+// loot is M5d.
+function summonBoss() {
+  // Already fighting? The gate is silent.
+  for (const m of mobManager.mobs) if (m.kind === 'boss') return;
+  const site = gateSite(world.seed);
+  const boss = mobManager.spawnBoss(site.x + 0.5, site.baseY, site.z + 0.5);
+  if (!boss) return;
+  boss.summon();
+  // A violet particle burst erupts from the altar as the Warden rises.
+  particles.burst(site.x + 0.5, site.baseY + 1.5, site.z + 0.5, 0xac62e0, 36);
+  // M5: the summoning milestone (completes "The Summoning").
+  goals.record('boss_summoned', {});
+  showToast('The Ruined Gate trembles…');
+}
+
 let breaking = null; // { x, y, z, progress } while LMB is held on a block
 let lmbDown = false;
 let streakPending = false; // a block broke while LMB stayed held — pick up the
@@ -1284,6 +1308,9 @@ canvas.addEventListener('mousedown', (e) => {
     // Right-click a chest opens it instead of placing a block (Piece L2).
     if (target && world.getBlock(target.x, target.y, target.z) === CHEST) {
       openChest(target.x, target.y, target.z);
+    } else if (target && world.getBlock(target.x, target.y, target.z) === RUNE_STONE) {
+      // Right-click the rune altar summons the final boss (Piece M5b).
+      summonBoss();
     } else {
       placeBlock();
     }

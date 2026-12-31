@@ -260,6 +260,22 @@ export class AudioEngine {
     }
   }
 
+  // The Gate Warden rises (Piece M5b): a deep rising drone (low sawtooth
+  // climbing) over a swelling filtered-noise rumble, capped with a bright
+  // violet "ignition" ping as the construct locks into place.
+  bossSummon() {
+    const ctx = this._ensureCtx(); if (!ctx) return;
+    const t = ctx.currentTime;
+    // Rising drone: sawtooth climbing from a sub rumble up to a menacing mid.
+    this._toneHit(ctx, t, { dur: 2.2, type: 'sawtooth', freq: 40, freqTo: 110, peak: 0.16 });
+    this._toneHit(ctx, t + 0.1, { dur: 2.0, type: 'sawtooth', freq: 41, freqTo: 112, peak: 0.10 });
+    // Swelling rumble: lowpass noise that grows then fades.
+    this._noiseHit(ctx, t, { dur: 2.4, filterType: 'lowpass', freq: 90, freqTo: 220, q: 0.8, peak: 0.20 });
+    // Ignition ping as it settles: a bright upward violet blip.
+    this._toneHit(ctx, t + 2.1, { dur: 0.3, type: 'triangle', freq: 660, freqTo: 1320, peak: 0.14 });
+    this._toneHit(ctx, t + 2.15, { dur: 0.25, type: 'sine', freq: 990, freqTo: 1980, peak: 0.08 });
+  }
+
   // Taking damage: a low thud with a short grunt-like blip on top.
   hurt() {
     const ctx = this._ensureCtx(); if (!ctx) return;

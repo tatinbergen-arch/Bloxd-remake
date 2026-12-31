@@ -33,7 +33,8 @@ exact next task.
 > all DONE and pushed. **The game is NOT finished — keep building; next task:
 > M5 (final boss = win condition) per the M-track plan in section 4.** M5
 > design was consulted with the user (Dec 31) and is FULLY RESOLVED — see the
-> M5 section in section 4. M5a (Ruined Gate site) is DONE + browser-verified.
+> M5 section in section 4. M5a (Ruined Gate site) + M5b (summon interaction,
+> Gate Warden rises) are DONE + browser-verified; next M5c (combat + health bar).
 
 ---
 
@@ -900,7 +901,7 @@ settings) sit between.
     flag on the boss track → "🔒 Future update" banner on its header.
     **M4 is COMPLETE — next is M5.**
 - **M5 — final boss = win condition** — **IN PROGRESS (Phase 3)**. M4's
-  final-boss track (👹, teaser in the goals panel) is completed here: beating
+  final-boss track (👹; teaser removed in M5b) is completed here: beating
   the boss = winning the game. **Design FULLY RESOLVED by the user (Dec 31):**
   - **Boss**: giant multi-phase construct, ORIGINAL procedural voxel design
     (no bloxd assets). 2–3 phases: melee swipes + knockback → at low HP spawns
@@ -935,6 +936,34 @@ settings) sit between.
     milestones with ✓ state, zero console errors. NOTE: the pagehide autosave
     (`doSave(false)` on `pagehide`) overwrites manual localStorage edits —
     test goal state via the in-memory tracker (`__game.goals.done.delete`).
+   - **M5b DONE + browser-verified (Dec 31)**: summon interaction.
+     `src/boss.js` — the **Gate Warden**: giant floating obsidian construct
+     (no legs — hovers). Procedural pixel-art obsidian plating (angular facets
+     + violet rune-veins) via 16×16 canvas textures; core/torso with a glowing
+     violet rune heart, floating crown-head with pulsing violet eyes + 3 orbit
+     shards, two massive detached arm-pivots (clawed fists), a rotating halo
+     ring of 8 rune-blocks, 3 drifting lower fragments. ~2.2w × 4.2h AABB.
+     `BOSS_HP = 120` (tentative; ~13 DPS with iron sword). Summon flow:
+     boss spawns **sunken** at `baseY - 7` (`state='sunken'`), `summon()` →
+     `state='rising'` (easeOutCubic rise over `RISE_DURATION = 2.6s`) →
+     `state='idle'` (hover bob + orbit/pulse idle animation). `hurt()` = tiny
+     knockback + red emissive flash; `remove=true` on death. MobManager:
+     `spawnBoss()` (guards against a second boss), boss **exempt from
+     DESPAWN_RADIUS** removal (`kind === 'boss'` guard). `audio.js`:
+     `bossSummon()` (rising sawtooth drone + swelling rumble + ignition ping).
+     main.js: `summonBoss()` — RMB on RUNE_STONE (in the RMB handler, after
+     the chest check) → summon at `gateSite` + violet particle burst +
+     `goals.record('boss_summoned', {})` + toast "The Ruined Gate trembles…";
+     re-summon while a boss is active is a silent no-op. goals.js: teaser flags
+     REMOVED from the boss track + milestones; descriptions updated ("Summon
+     the Gate Warden at the Ruined Gate." / "Defeat the Gate Warden and win
+     the game."). `__game` test hooks: `boss` getter + `summonBoss()`.
+     Verified: real RMB path (aim camera at altar → dispatch mousedown button
+     2) summons the boss; rise completes and settles at the altar; full visual
+     structure (35 meshes); milestone `boss_summon` completes + "The
+     Summoning" toast fires; re-summon guard prevents duplicates; zero console
+     errors. NOTE: the boss is transient (NOT saved) — defeat/persistence is
+     M5d. Combat AI (phases, attacks, health bar) is M5c.
 
 **Open decision points — RESOLVED (Dec 30):**
 - Creative mode: user chose the **unified 9-slot hotbar** (same as survival;
@@ -1200,7 +1229,7 @@ The assistant verifies programmatically in the **in-app browser** via
   save v3 `drops` pack, scatter-on-death, pickup, 300 s despawn). Full
   breakdown in section 4.
   Remaining M-track: **M5 final boss** (in progress — design resolved Dec 31,
-  M5a Ruined Gate site DONE; next M5b summon interaction).
+  M5a Ruined Gate site + M5b summon interaction DONE; next M5c combat + health bar).
 - ~~**M4 goals/milestones**~~ — **COMPLETE (M4a `2aa5851` + M4b `a44fba1` +
   M4c `15e5ca6` + M4d `a6cb5a5`)**: multiple tracks (combat / mining /
   building / exploration / final-boss-last), optional flavor, progress + toast

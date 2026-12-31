@@ -22,6 +22,7 @@
 import * as THREE from 'three';
 import { AIR, WATER, BEDROCK, isSolid, isPlant } from './blocks.js';
 import { WORLD_HEIGHT } from './world.js';
+import { Boss } from './boss.js';
 import {
   Krag, MAX_KRAG, KRAG_SPAWN_INTERVAL, KRAG_NIGHT_THRESHOLD, KRAG_ATTACK_CD,
 } from './krags.js';
@@ -535,7 +536,10 @@ export class MobManager {
         mob.attackAnimT = 0.35;
         if (this.onPlayerMelee) this.onPlayerMelee(mob);
       }
-      const far = Math.hypot(
+      // The boss never despawns by distance — the player fights it at the
+      // Ruined Gate, and walking away mid-fight must not delete it. Other mobs
+      // despawn when the player is far.
+      const far = mob.kind !== 'boss' && Math.hypot(
         mob.position.x - playerPos.x, mob.position.z - playerPos.z) > DESPAWN_RADIUS;
       if (mob.remove || far) {
         this.scene.remove(mob.group);
@@ -625,6 +629,18 @@ export class MobManager {
     this.particles.burst(x, y + 0.8, z, krag.colorHex, 12);
     if (this.audio) this.audio.kragVoice();
     return krag;
+  }
+
+  // Spawn the final boss (Piece M5b) at the Ruined Gate altar. The boss starts
+  // sunken below the altar; main.js calls boss.summon() to begin the rise.
+  // Returns the Boss instance (or null if one is already active).
+  spawnBoss(x, y, z) {
+    for (const m of this.mobs) if (m.kind === 'boss') return null;
+    const boss = new Boss(x, y, z, this._rnd);
+    this.scene.add(boss.group);
+    this.mobs.push(boss);
+    if (this.audio) this.audio.bossSummon();
+    return boss;
   }
 
   // Raycast against mob hitboxes; returns the closest mob hit, or null.
