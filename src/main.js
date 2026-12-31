@@ -634,11 +634,19 @@ function renderGoals() {
     name.className = 'goals-track-name';
     name.style.color = track.color;
     name.textContent = track.name;
+    head.appendChild(icon);
+    head.appendChild(name);
+    // Teaser tracks (the final boss) get a "future update" banner so the
+    // locked culminating goal reads clearly at the track level (M4d).
+    if (track.teaser) {
+      const lock = document.createElement('span');
+      lock.className = 'goals-track-lock';
+      lock.textContent = '🔒 Future update';
+      head.appendChild(lock);
+    }
     const count = document.createElement('span');
     count.className = 'goals-track-count';
     count.textContent = `${sum.done}/${sum.total}`;
-    head.appendChild(icon);
-    head.appendChild(name);
     head.appendChild(count);
     section.appendChild(head);
 

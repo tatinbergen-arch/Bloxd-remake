@@ -21,7 +21,7 @@ export const TRACKS = [
   { id: 'mining', name: 'Mining & Progression', icon: '⛏️', color: '#8a9bb0' },
   { id: 'building', name: 'Building', icon: '🏗️', color: '#c98a4b' },
   { id: 'exploration', name: 'Exploration', icon: '🧭', color: '#5aa86e' },
-  { id: 'boss', name: 'The Final Boss', icon: '👹', color: '#a05ad0' },
+  { id: 'boss', name: 'The Final Boss', icon: '👹', color: '#a05ad0', teaser: true },
 ];
 
 // ---------------------------------------------------------------------------

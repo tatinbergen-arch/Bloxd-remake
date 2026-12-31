@@ -691,6 +691,20 @@ body:not(.playing) #blockname {
   color: rgba(255, 255, 255, 0.6);
 }
 
+/* Teaser-track banner (M4d): the final-boss track shows a "future update"
+   pill so the locked culminating goal reads clearly. */
+.goals-track-lock {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 2px 8px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+
 .goals-list {
   display: flex;
   flex-direction: column;
