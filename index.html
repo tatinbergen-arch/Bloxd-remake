@@ -21,7 +21,7 @@
       <span id="fps">-- fps</span>
       <span id="pos">0, 0, 0</span>
     </div>
-    <div id="hint">Move mouse to look &middot; WASD move &middot; Space jump &middot; Hold LMB break &middot; RMB place &middot; 1-9 select slot &middot; E inventory &middot; Ctrl+S save &middot; T chat &middot; Esc pause</div>
+    <div id="hint">Move mouse to look &middot; WASD move &middot; Space jump &middot; Hold LMB break &middot; RMB place &middot; 1-9 select slot &middot; E inventory &middot; G goals &middot; Ctrl+S save &middot; T chat &middot; Esc pause</div>
     <div id="hotbar"></div>
     <div id="blockname"></div>
     <div id="vitals">
@@ -32,6 +32,15 @@
     </div>
     <div id="damage-flash"></div>
     <div id="toast"></div>
+    <!-- Goal-completion toast (Piece M4c): prominent popup, queued. -->
+    <div id="goal-toast">
+      <div class="goal-toast-icon"></div>
+      <div class="goal-toast-body">
+        <div class="goal-toast-label">Milestone Complete</div>
+        <div class="goal-toast-title"></div>
+        <div class="goal-toast-desc"></div>
+      </div>
+    </div>
     <div id="chat-log"></div>
     <input id="chat-input" type="text" maxlength="200" placeholder="Type a message, Enter to send, Esc to cancel" autocomplete="off" />
   </div>
@@ -196,6 +205,15 @@
       <h3 class="inv-subtitle">Inventory</h3>
       <div id="chest-inv" class="inv-grid"></div>
       <button id="btn-chest-close" class="menu-btn primary">Close (Esc)</button>
+    </div>
+  </div>
+
+  <!-- Goals panel (Piece M4c): G key. Browse tracks + milestone progress. -->
+  <div id="goals-menu" class="overlay">
+    <div class="menu-panel goals-panel">
+      <h2 class="menu-title small">Goals <span id="goals-summary" class="inv-summary"></span></h2>
+      <div id="goals-tracks" class="goals-tracks"></div>
+      <button id="btn-goals-close" class="menu-btn primary">Close (G)</button>
     </div>
   </div>
 

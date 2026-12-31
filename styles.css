@@ -639,6 +639,203 @@ body:not(.playing) #blockname {
   align-items: stretch;
 }
 
+/* Goals panel (Piece M4c): G key. Track sections + milestone rows with live
+   progress. Same paused-overlay model as the inventory/chest screens. */
+#goals-menu {
+  display: none;
+}
+
+.goals-panel {
+  max-width: 560px;
+  width: 92vw;
+  max-height: 86vh;
+  overflow-y: auto;
+  align-items: stretch;
+}
+
+.goals-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.goals-track {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.goals-track-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.goals-track-icon {
+  font-size: 16px;
+}
+
+.goals-track-name {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  flex: 1;
+  text-align: left;
+}
+
+.goals-track-count {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.goals-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.goal-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  text-align: left;
+}
+
+.goal-row.done {
+  background: rgba(126, 200, 80, 0.10);
+  border-color: rgba(126, 200, 80, 0.35);
+}
+
+.goal-row.teaser {
+  opacity: 0.55;
+}
+
+.goal-status {
+  width: 20px;
+  text-align: center;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.5);
+  flex-shrink: 0;
+}
+
+.goal-row.done .goal-status {
+  color: #7ec850;
+}
+
+.goal-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.goal-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.goal-row.done .goal-title {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.goal-desc {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.goal-prog-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.goal-bar {
+  flex: 1;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.goal-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.25s;
+}
+
+.goal-progress {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.6);
+  flex-shrink: 0;
+}
+
+/* Goal-completion toast (Piece M4c): prominent popup below the save toast.
+   Queued in JS so simultaneous completions don't overlap. */
+#goal-toast {
+  position: absolute;
+  top: 100px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 260px;
+  max-width: 380px;
+  padding: 12px 18px;
+  background: rgba(16, 19, 26, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-left: 4px solid #7ec850; /* track color set inline by JS */
+  border-radius: 10px;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transition: opacity 0.3s, transform 0.3s;
+}
+
+#goal-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.goal-toast-icon {
+  font-size: 26px;
+  flex-shrink: 0;
+}
+
+.goal-toast-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+}
+
+.goal-toast-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: #7ec850;
+}
+
+.goal-toast-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.goal-toast-desc {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
 .inv-summary {
   font-size: 13px;
   font-weight: 400;

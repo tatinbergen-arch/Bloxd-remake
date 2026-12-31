@@ -21,7 +21,7 @@ import { Physics } from './physics.js';
 import { Inventory, isCollectible, descName, maxStack, sameDesc } from './inventory.js';
 import { ChestStore, resolveChestStores, makeChestView } from './chests.js';
 import { DropManager } from './drops.js';
-import { GoalTracker } from './goals.js';
+import { GoalTracker, TRACKS, MILESTONES } from './goals.js';
 import { matchRecipe } from './recipes.js';
 import { getItem, TIERS, ITEMS, itemIconSVG, armorIconSVG, ARMOR_SLOT_TYPES, ARMOR_SLOT_NAMES, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED, itemDamage, HAND_DAMAGE } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
@@ -315,6 +315,9 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get mobs() { return mobManager; },
   get drops() { return drops; }, // Piece M3 test hook: dropped-item manager
   get goals() { return goals; }, // Piece M4 test hook: goal tracker (data layer)
+  get goalsOpen() { return goalsOpen; }, // Piece M4c test hook: goals panel state
+  openGoals: () => openGoals(), // Piece M4c test hook
+  closeGoals: () => closeGoals(), // Piece M4c test hook
   get diorama() { return diorama; },
   selectSlot,
   get selectedIndex() { return selectedIndex; },
@@ -599,6 +602,155 @@ const goals = new GoalTracker();
 if (save && save.seed === world.seed && save.goals) {
   goals.deserialize(save.goals);
 }
+
+// ---------------------------------------------------------------------------
+// Goals panel (Piece M4c): the G key opens a browsable panel showing every
+// track and milestone with live progress. Milestone completions pop a
+// prominent toast (queued so simultaneous completions don't overlap). The
+// panel is a paused-state overlay, same model as the inventory/chest screens.
+// ---------------------------------------------------------------------------
+let goalsOpen = false;
+const goalsEl = document.getElementById('goals-menu');
+const goalsTracksEl = document.getElementById('goals-tracks');
+const goalsSummaryEl = document.getElementById('goals-summary');
+
+function renderGoals() {
+  // Overall summary across every track.
+  let totalDone = 0;
+  for (const m of MILESTONES) if (goals.done.has(m.id)) totalDone++;
+  goalsSummaryEl.textContent = `${totalDone} / ${MILESTONES.length} complete`;
+  goalsTracksEl.innerHTML = '';
+  for (const track of TRACKS) {
+    const sum = goals.trackSummary(track.id);
+    const section = document.createElement('div');
+    section.className = 'goals-track';
+
+    const head = document.createElement('div');
+    head.className = 'goals-track-head';
+    const icon = document.createElement('span');
+    icon.className = 'goals-track-icon';
+    icon.textContent = track.icon;
+    const name = document.createElement('span');
+    name.className = 'goals-track-name';
+    name.style.color = track.color;
+    name.textContent = track.name;
+    const count = document.createElement('span');
+    count.className = 'goals-track-count';
+    count.textContent = `${sum.done}/${sum.total}`;
+    head.appendChild(icon);
+    head.appendChild(name);
+    head.appendChild(count);
+    section.appendChild(head);
+
+    const list = document.createElement('div');
+    list.className = 'goals-list';
+    for (const m of MILESTONES) {
+      if (m.track !== track.id) continue;
+      list.appendChild(renderGoalRow(m, track));
+    }
+    section.appendChild(list);
+    goalsTracksEl.appendChild(section);
+  }
+}
+
+function renderGoalRow(m, track) {
+  const p = goals.progressOf(m.id);
+  const row = document.createElement('div');
+  row.className = 'goal-row';
+  if (p.done) row.classList.add('done');
+  if (m.teaser) row.classList.add('teaser');
+
+  const status = document.createElement('div');
+  status.className = 'goal-status';
+  status.textContent = p.done ? '✓' : (m.teaser ? '🔒' : '○');
+  row.appendChild(status);
+
+  const body = document.createElement('div');
+  body.className = 'goal-body';
+  const title = document.createElement('div');
+  title.className = 'goal-title';
+  title.textContent = m.title;
+  body.appendChild(title);
+  const desc = document.createElement('div');
+  desc.className = 'goal-desc';
+  desc.textContent = m.desc;
+  body.appendChild(desc);
+
+  // Count milestones show a live progress bar until they complete.
+  if (m.type === 'count' && !p.done) {
+    const progRow = document.createElement('div');
+    progRow.className = 'goal-prog-row';
+    const bar = document.createElement('div');
+    bar.className = 'goal-bar';
+    const fill = document.createElement('div');
+    fill.className = 'goal-bar-fill';
+    fill.style.width = `${Math.round((100 * p.current) / p.target)}%`;
+    fill.style.background = track.color;
+    bar.appendChild(fill);
+    const num = document.createElement('div');
+    num.className = 'goal-progress';
+    num.textContent = `${p.current} / ${p.target}`;
+    progRow.appendChild(bar);
+    progRow.appendChild(num);
+    body.appendChild(progRow);
+  }
+
+  row.appendChild(body);
+  return row;
+}
+
+function openGoals() {
+  if (state !== 'playing') return;
+  goalsOpen = true;
+  renderGoals();
+  setState('paused');
+  audio.uiClick();
+  if (document.pointerLockElement) document.exitPointerLock(); // let clicks reach the button
+}
+
+function closeGoals() {
+  if (!goalsOpen) return;
+  goalsOpen = false;
+  setState('playing');
+  player.requestLock(); // best effort; no-drag mouse look works without it
+  audio.uiClick();
+  doSave(false); // persist goal progress immediately (same as closing the inventory)
+}
+
+document.getElementById('btn-goals-close').addEventListener('click', closeGoals);
+
+// --- Milestone completion toasts (queued) -----------------------------------
+// A single event can complete several milestones at once (e.g. a first kill
+// completes both First Blood and Bare Fisted), so toasts are queued and shown
+// one at a time rather than overlapping.
+const goalToastEl = document.getElementById('goal-toast');
+const goalToastQueue = [];
+let goalToastShowing = false;
+let goalToastTimeout = null;
+
+function showGoalToast(m) {
+  goalToastQueue.push(m);
+  if (!goalToastShowing) nextGoalToast();
+}
+
+function nextGoalToast() {
+  const m = goalToastQueue.shift();
+  if (!m) { goalToastShowing = false; return; }
+  goalToastShowing = true;
+  const track = TRACKS.find((t) => t.id === m.track);
+  goalToastEl.querySelector('.goal-toast-icon').textContent = track ? track.icon : '🏆';
+  goalToastEl.style.borderLeftColor = track ? track.color : '#ffffff';
+  goalToastEl.querySelector('.goal-toast-title').textContent = m.title;
+  goalToastEl.querySelector('.goal-toast-desc').textContent = m.desc;
+  goalToastEl.classList.add('show');
+  goalToastTimeout = setTimeout(() => {
+    goalToastEl.classList.remove('show');
+    setTimeout(nextGoalToast, 300); // wait for the fade-out before the next one
+  }, 3500);
+}
+
+// Every milestone completion pops a toast (M4 spec: progress + popup only).
+goals.onComplete = showGoalToast;
 
 // First hotbar render — now that the slots are restored from the save, the
 // icons and count badges show the right state immediately.
@@ -1533,15 +1685,18 @@ document.getElementById('btn-multiplayer').addEventListener('click', () => {
 
 function setState(next) {
   state = next;
-  // Any transition away from the inventory/chest overlay hides it (e.g. quit to
-  // title). openInventory()/openChest() set the flag before calling setState('paused').
+  // Any transition away from the inventory/chest/goals overlay hides it (e.g.
+  // quit to title). openInventory()/openChest()/openGoals() set the flag before
+  // calling setState('paused').
   if (next !== 'paused' && inventoryOpen) inventoryOpen = false;
   if (next !== 'paused' && chestOpen) chestOpen = false;
+  if (next !== 'paused' && goalsOpen) goalsOpen = false;
   document.body.classList.toggle('playing', next === 'playing');
   menuEl.style.display = next === 'menu' ? 'flex' : 'none';
-  pauseEl.style.display = next === 'paused' && !inventoryOpen && !chestOpen ? 'flex' : 'none';
+  pauseEl.style.display = next === 'paused' && !inventoryOpen && !chestOpen && !goalsOpen ? 'flex' : 'none';
   invEl.style.display = inventoryOpen ? 'flex' : 'none';
   chestEl.style.display = chestOpen ? 'flex' : 'none';
+  goalsEl.style.display = goalsOpen ? 'flex' : 'none';
   deathEl.style.display = next === 'dead' ? 'flex' : 'none';
   player.enabled = next === 'playing';
   if (next !== 'playing') {
@@ -1553,7 +1708,7 @@ function setState(next) {
   }
   if (next === 'menu') showPanel('main');
   if (next === 'paused') {
-    document.getElementById(inventoryOpen ? 'btn-inv-close' : chestOpen ? 'btn-chest-close' : 'btn-resume').focus();
+    document.getElementById(inventoryOpen ? 'btn-inv-close' : chestOpen ? 'btn-chest-close' : goalsOpen ? 'btn-goals-close' : 'btn-resume').focus();
   }
 }
 
@@ -2332,13 +2487,23 @@ function closeChest() {
 document.getElementById('btn-chest-close').addEventListener('click', closeChest);
 
 // E toggles the inventory (while playing / while it is open). It also closes
-// an open chest screen (Piece L2).
+// an open chest screen (Piece L2) or goals panel (Piece M4c).
 window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() !== 'e' || e.ctrlKey || e.metaKey) return;
   if (document.activeElement === chatInput) return;
   if (state === 'playing') openInventory();
   else if (state === 'paused' && inventoryOpen) closeInventory();
   else if (state === 'paused' && chestOpen) closeChest();
+  else if (state === 'paused' && goalsOpen) closeGoals();
+});
+
+// G toggles the goals panel (Piece M4c): opens while playing, closes while it
+// is open. Same guard pattern as the E/T handlers.
+window.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 'g' || e.ctrlKey || e.metaKey) return;
+  if (document.activeElement === chatInput) return;
+  if (state === 'playing') openGoals();
+  else if (state === 'paused' && goalsOpen) closeGoals();
 });
 
 // ---------------------------------------------------------------------------
@@ -2495,8 +2660,9 @@ document.getElementById('btn-respawn').addEventListener('click', respawn);
 
 // Esc pauses / resumes. While a settings/help panel is open it closes that
 // panel first, while the inventory is open it puts a held stack back first,
-// then closes the inventory, and while the chest screen is open it does the
-// same with the chest. (While the chat input is open it swallows Esc itself.)
+// then closes the inventory, while the chest screen is open it does the
+// same with the chest, and while the goals panel is open it closes that.
+// (While the chat input is open it swallows Esc itself.)
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (state === 'playing') pauseGame();
@@ -2508,6 +2674,8 @@ window.addEventListener('keydown', (e) => {
     } else if (chestOpen) {
       if (heldStack !== null) { returnHeldStack(); renderHotbar(); renderChestUI(); } // put the held stack back
       else closeChest();
+    } else if (goalsOpen) {
+      closeGoals();
     } else resumeGame();
   }
   else if (state === 'menu' && menuPanel !== 'main') showPanel('main');
