@@ -21,6 +21,7 @@ import { Physics } from './physics.js';
 import { Inventory, isCollectible, descName, maxStack, sameDesc } from './inventory.js';
 import { ChestStore, resolveChestStores, makeChestView } from './chests.js';
 import { DropManager } from './drops.js';
+import { GoalTracker } from './goals.js';
 import { matchRecipe } from './recipes.js';
 import { getItem, TIERS, ITEMS, itemIconSVG, armorIconSVG, ARMOR_SLOT_TYPES, ARMOR_SLOT_NAMES, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED, itemDamage, HAND_DAMAGE } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
@@ -313,6 +314,7 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get particles() { return particles; },
   get mobs() { return mobManager; },
   get drops() { return drops; }, // Piece M3 test hook: dropped-item manager
+  get goals() { return goals; }, // Piece M4 test hook: goal tracker (data layer)
   get diorama() { return diorama; },
   selectSlot,
   get selectedIndex() { return selectedIndex; },
@@ -574,6 +576,17 @@ drops.onPickedUp = (drop, taken) => {
   renderHotbar();
   if (inventoryOpen) renderInventory();
 };
+
+// ---------------------------------------------------------------------------
+// Goals / milestones (Piece M4): parallel tracks, optional flavor, progress +
+// toast popups only. Per-world progress persisted with the save (`goals`
+// pack — a new world starts with zero progress). Event wiring (M4b) and the
+// G-key panel (M4c) come next; this is the data layer + persistence.
+// ---------------------------------------------------------------------------
+const goals = new GoalTracker();
+if (save && save.seed === world.seed && save.goals) {
+  goals.deserialize(save.goals);
+}
 
 // First hotbar render — now that the slots are restored from the save, the
 // icons and count badges show the right state immediately.
@@ -1134,7 +1147,7 @@ function doSave(manual = false) {
   // saving would orphan a save key a future world could inherit.
   if (!worldsIndex.worlds.some((w) => w.id === activeWorld.id)) return;
   try {
-    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id, chestStore, drops);
+    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id, chestStore, drops, goals);
     activeWorld.lastPlayed = Date.now();
     saveWorldsIndex(worldsIndex);
     if (manual) showToast('Game saved');

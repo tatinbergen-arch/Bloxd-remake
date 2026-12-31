@@ -16,9 +16,10 @@ import { Inventory } from './inventory.js';
 // versions are still rejected so terrain and saved edits stay compatible.
 // Piece L added an optional `chests` pack (chest contents) within v3 —
 // saves without it load fine and simply start with no stored items.
+// Piece M4 added an optional `goals` pack (per-world milestone progress).
 const SAVE_VERSION = 3;
 
-export function saveGame(world, player, selectedIndex, inventory, health, worldId, chestStore, dropsManager) {
+export function saveGame(world, player, selectedIndex, inventory, health, worldId, chestStore, dropsManager, goalsTracker) {
   const invData = inventory ? inventory.serialize() : { slots: [], armor: [] };
   const data = {
     version: SAVE_VERSION,
@@ -46,6 +47,9 @@ export function saveGame(world, player, selectedIndex, inventory, health, worldI
     // Dropped items (Piece M3 — No Mercy): [x, y, z, vx, vy, vz, settled,
     // desc, count] per drop. Optional — saves without it start with none.
     drops: dropsManager ? dropsManager.serialize() : [],
+    // Goal progress (Piece M4): { done: [ids], counters: {id: n} }. Optional —
+    // saves without it start with zero progress (per-world, by design).
+    goals: goalsTracker ? goalsTracker.serialize() : null,
   };
   localStorage.setItem(worldSaveKey(worldId), JSON.stringify(data));
   return data;
