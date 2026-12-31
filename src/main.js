@@ -20,6 +20,7 @@ import { AudioEngine } from './audio.js';
 import { Physics } from './physics.js';
 import { Inventory, isCollectible, descName, maxStack, sameDesc } from './inventory.js';
 import { ChestStore, resolveChestStores, makeChestView } from './chests.js';
+import { DropManager } from './drops.js';
 import { matchRecipe } from './recipes.js';
 import { getItem, TIERS, ITEMS, itemIconSVG, armorIconSVG, ARMOR_SLOT_TYPES, ARMOR_SLOT_NAMES, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED, itemDamage, HAND_DAMAGE } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
@@ -311,6 +312,7 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get breaking() { return breaking; },
   get particles() { return particles; },
   get mobs() { return mobManager; },
+  get drops() { return drops; }, // Piece M3 test hook: dropped-item manager
   get diorama() { return diorama; },
   selectSlot,
   get selectedIndex() { return selectedIndex; },
@@ -557,6 +559,21 @@ const chestStore = new ChestStore();
 if (save && save.seed === world.seed && save.chests) {
   chestStore.deserialize(save.chests);
 }
+
+// ---------------------------------------------------------------------------
+// Dropped items (Piece M3 — No Mercy): everything a player dies with in a
+// No Mercy world scatters here as recoverable drops. Persisted with the save
+// (`drops` pack) — they are the player's lost property, not transient mobs.
+// ---------------------------------------------------------------------------
+const drops = new DropManager(world, scene, inventory);
+if (save && save.seed === world.seed && Array.isArray(save.drops)) {
+  drops.deserialize(save.drops);
+}
+drops.onPickedUp = (drop, taken) => {
+  showToast(`Picked up ${taken}× ${descName(drop.desc)}`);
+  renderHotbar();
+  if (inventoryOpen) renderInventory();
+};
 
 // First hotbar render — now that the slots are restored from the save, the
 // icons and count badges show the right state immediately.
@@ -1117,7 +1134,7 @@ function doSave(manual = false) {
   // saving would orphan a save key a future world could inherit.
   if (!worldsIndex.worlds.some((w) => w.id === activeWorld.id)) return;
   try {
-    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id, chestStore);
+    saveGame(world, player, selectedIndex, inventory, health, activeWorld.id, chestStore, drops);
     activeWorld.lastPlayed = Date.now();
     saveWorldsIndex(worldsIndex);
     if (manual) showToast('Game saved');
@@ -1248,8 +1265,13 @@ function renderWorldList() {
     nameEl.textContent = isActive ? `${w.name} ✓` : w.name;
     const metaEl = document.createElement('div');
     metaEl.className = 'world-row-meta';
+    // M3: survival worlds show their death-penalty setting.
+    const modeName = w.mode === 'survival' ? 'Survival' : 'Creative';
+    const penaltyName = w.mode === 'survival'
+      ? (w.deathPenalty === 'nomercy' ? ' · No Mercy' : ' · Peaceful')
+      : '';
     metaEl.textContent =
-      `seed ${w.seed} · ${w.mode === 'survival' ? 'Survival' : 'Creative'} · ${formatLastPlayed(w.lastPlayed)}`;
+      `seed ${w.seed} · ${modeName}${penaltyName} · ${formatLastPlayed(w.lastPlayed)}`;
     info.appendChild(nameEl);
     info.appendChild(metaEl);
 
@@ -1380,16 +1402,46 @@ const newWorldNameInput = document.getElementById('new-world-name');
 const newWorldSeedInput = document.getElementById('new-world-seed');
 const modeCreativeBtn = document.getElementById('mode-creative');
 const modeSurvivalBtn = document.getElementById('mode-survival');
+// M3: death-penalty picker (survival worlds only).
+const penaltyRowEl = document.getElementById('penalty-row');
+const penaltyPeacefulBtn = document.getElementById('penalty-peaceful');
+const penaltyNoMercyBtn = document.getElementById('penalty-nomercy');
+const penaltyHintEl = document.getElementById('penalty-hint');
 let newWorldMode = 'creative';
+let newWorldDeathPenalty = 'peaceful';
+
+// Sync the mode + penalty pickers to the current selections. The penalty row
+// dims out while Creative is selected — creative is peaceful (the player
+// can't die), so a death penalty would be a no-op.
+function syncCreatePanelUI() {
+  modeCreativeBtn.classList.toggle('selected', newWorldMode === 'creative');
+  modeSurvivalBtn.classList.toggle('selected', newWorldMode === 'survival');
+  const survival = newWorldMode === 'survival';
+  penaltyRowEl.classList.toggle('disabled', !survival);
+  penaltyPeacefulBtn.disabled = !survival;
+  penaltyNoMercyBtn.disabled = !survival;
+  penaltyPeacefulBtn.classList.toggle('selected', newWorldDeathPenalty === 'peaceful');
+  penaltyNoMercyBtn.classList.toggle('selected', newWorldDeathPenalty === 'nomercy');
+  penaltyHintEl.textContent = survival
+    ? 'What happens to your items when you die.'
+    : 'Death penalties only apply to Survival worlds.';
+}
 
 function setNewWorldMode(mode) {
   newWorldMode = mode === 'survival' ? 'survival' : 'creative';
-  modeCreativeBtn.classList.toggle('selected', newWorldMode === 'creative');
-  modeSurvivalBtn.classList.toggle('selected', newWorldMode === 'survival');
+  syncCreatePanelUI();
+  audio.uiClick();
+}
+function setNewWorldDeathPenalty(penalty) {
+  newWorldDeathPenalty = penalty === 'nomercy' ? 'nomercy' : 'peaceful';
+  syncCreatePanelUI();
   audio.uiClick();
 }
 modeCreativeBtn.addEventListener('click', () => setNewWorldMode('creative'));
 modeSurvivalBtn.addEventListener('click', () => setNewWorldMode('survival'));
+penaltyPeacefulBtn.addEventListener('click', () => setNewWorldDeathPenalty('peaceful'));
+penaltyNoMercyBtn.addEventListener('click', () => setNewWorldDeathPenalty('nomercy'));
+syncCreatePanelUI(); // initial state: creative selected → penalty picker dimmed
 
 document.getElementById('btn-new-world').addEventListener('click', () => showPanel('create'));
 document.getElementById('btn-create-back').addEventListener('click', () => showPanel('main'));
@@ -1400,6 +1452,7 @@ document.getElementById('btn-create-world').addEventListener('click', () => {
     name,
     seed: newWorldSeedInput.value, // blank → random; text → hashed
     mode: newWorldMode,
+    deathPenalty: newWorldDeathPenalty,
   });
   doSave(false); // don't lose progress on the world we're leaving
   setActiveWorld(worldsIndex, entry.id);
@@ -2339,10 +2392,47 @@ health.onHeal = renderHearts;
 health.onDeath = (source) => {
   audio.death();
   renderHearts();
-  deathReasonEl.textContent = DEATH_REASONS[source] || DEATH_REASONS.generic;
+  let reason = DEATH_REASONS[source] || DEATH_REASONS.generic;
+  // M3 No Mercy: everything you carried scatters at the spot you died —
+  // go get it back before it despawns (5 minutes). Peaceful worlds keep it.
+  if (gameMode === 'survival' && activeWorld.deathPenalty === 'nomercy') {
+    const n = scatterInventoryAtDeath();
+    if (n > 0) reason += ' Your belongings scattered where you fell.';
+  }
+  deathReasonEl.textContent = reason;
   setState('dead');
   if (document.pointerLockElement) document.exitPointerLock();
 };
+
+// M3 No Mercy: drop everything the player carried (36 slots + 4 armor slots)
+// at the death spot as recoverable drops. Returns how many stacks scattered.
+// Saves immediately — a reload (or the pagehide autosave) can follow at any
+// moment, and the scatter must not be lost.
+function scatterInventoryAtDeath() {
+  if (heldStack) returnHeldStack(); // never lose a stack held on the cursor
+  const p = player.position;
+  let n = 0;
+  for (let i = 0; i < inventory.slots.length; i++) {
+    const s = inventory.slots[i];
+    if (!s) continue;
+    drops.spawn(s.desc, s.count, p.x, p.y + 0.4, p.z);
+    inventory.slots[i] = null;
+    n++;
+  }
+  for (let i = 0; i < inventory.armor.length; i++) {
+    const s = inventory.armor[i];
+    if (!s) continue;
+    drops.spawn(s.desc, s.count, p.x, p.y + 0.4, p.z);
+    inventory.armor[i] = null;
+    n++;
+  }
+  renderHotbar();
+  renderInventory();
+  updateArmorReduction();
+  renderArmorBadge();
+  doSave(false);
+  return n;
+}
 
 function respawn() {
   health.reset();
@@ -2464,8 +2554,13 @@ function animate() {
     health.update(dt, eyesInWater);
     renderBubbles();
     mobManager.update(dt, player.position, lastDaylight);
+    drops.update(dt, player.position); // M3: dropped-item physics + pickup
     // Stream chunks in/out around the player (time-budgeted, no hitches).
     world.updateStreaming(player.position.x, player.position.z, 5);
+  } else if (state === 'dead') {
+    // M3: drops keep settling + ageing while the death screen is up, but
+    // pickup is off (playerPos null) so nothing flies back mid-death.
+    drops.update(dt, null);
   } else if (state === 'menu') {
     diorama.update(dt); // slow orbit of the random preview world
   }

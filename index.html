@@ -74,6 +74,12 @@
         <button id="mode-creative" class="mode-btn selected">Creative<span>unlimited blocks, no damage</span></button>
         <button id="mode-survival" class="mode-btn">Survival<span>placing uses blocks, hazards hurt</span></button>
       </div>
+      <!-- M3: death penalty (survival worlds only — dimmed out in creative) -->
+      <div class="mode-row penalty-row" id="penalty-row">
+        <button id="penalty-peaceful" class="mode-btn selected">Peaceful<span>keep everything when you die</span></button>
+        <button id="penalty-nomercy" class="mode-btn">No Mercy<span>die and drop everything where you fell</span></button>
+      </div>
+      <p id="penalty-hint" class="seed-hint penalty-hint">Death penalties only apply to Survival worlds.</p>
       <button id="btn-create-world" class="menu-btn primary">Create World</button>
       <button id="btn-create-back" class="menu-btn">Back</button>
     </div>

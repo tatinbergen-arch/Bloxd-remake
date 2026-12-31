@@ -18,7 +18,7 @@ import { Inventory } from './inventory.js';
 // saves without it load fine and simply start with no stored items.
 const SAVE_VERSION = 3;
 
-export function saveGame(world, player, selectedIndex, inventory, health, worldId, chestStore) {
+export function saveGame(world, player, selectedIndex, inventory, health, worldId, chestStore, dropsManager) {
   const invData = inventory ? inventory.serialize() : { slots: [], armor: [] };
   const data = {
     version: SAVE_VERSION,
@@ -43,6 +43,9 @@ export function saveGame(world, player, selectedIndex, inventory, health, worldI
     // [key, [[slotIndex, desc, count], …]]. Optional — saves without it
     // simply start with no stored items (same pattern as `health`).
     chests: chestStore ? chestStore.serialize() : [],
+    // Dropped items (Piece M3 — No Mercy): [x, y, z, vx, vy, vz, settled,
+    // desc, count] per drop. Optional — saves without it start with none.
+    drops: dropsManager ? dropsManager.serialize() : [],
   };
   localStorage.setItem(worldSaveKey(worldId), JSON.stringify(data));
   return data;

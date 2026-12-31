@@ -372,6 +372,23 @@ html, body {
   color: rgba(255, 255, 255, 0.6);
 }
 
+/* Death-penalty picker (Create World panel) — same buttons as the mode row.
+   Dimmed out while Creative is selected (creative is peaceful: no death). */
+.penalty-row.disabled .mode-btn {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.penalty-row.disabled .mode-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.penalty-hint {
+  width: 260px;
+  margin: -8px 0 0; /* the panel gap is 16px — tighten under the row */
+  text-align: center;
+}
+
 /* World list (Select World panel) */
 .world-list {
   display: flex;

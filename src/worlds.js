@@ -6,7 +6,13 @@
 //   bloxd-remake-world-save-<id>  per-world save data (see save.js)
 //
 // Each world entry: { id, name, seed, mode ('creative'|'survival'),
+//                     deathPenalty ('nomercy'|'peaceful'),
 //                     createdAt, lastPlayed }
+//
+// deathPenalty (Piece M3) only means something in survival worlds: 'nomercy'
+// scatters everything you carried at the spot you died (recoverable for 5
+// minutes), 'peaceful' keeps it. Missing/invalid = 'peaceful', so existing
+// worlds migrate implicitly.
 //
 // Migration: the old single save (bloxd-remake-save-v1) becomes world #1
 // ("Shared World", seed 1337). The legacy key is kept as a read-only backup.
@@ -73,6 +79,7 @@ export function loadWorldsIndex() {
           name: 'Shared World',
           seed: Number.isInteger(data.seed) ? data.seed : SHARED_WORLD_SEED,
           mode: 'creative',
+          deathPenalty: 'peaceful',
           createdAt: data.savedAt || Date.now(),
           lastPlayed: data.savedAt || Date.now(),
         };
@@ -95,6 +102,7 @@ export function loadWorldsIndex() {
       name: 'Shared World',
       seed: SHARED_WORLD_SEED,
       mode: 'creative',
+      deathPenalty: 'peaceful',
       createdAt: Date.now(),
       lastPlayed: Date.now(),
     });
@@ -122,7 +130,7 @@ export function findWorldBySeed(index, seed) {
 }
 
 let nextId = 0;
-export function createWorldEntry(index, { name, seed, mode }) {
+export function createWorldEntry(index, { name, seed, mode, deathPenalty }) {
   // Ids only need to be unique within this registry.
   let id = 1;
   for (const w of index.worlds) id = Math.max(id, w.id + 1);
@@ -131,6 +139,7 @@ export function createWorldEntry(index, { name, seed, mode }) {
     name: String(name || 'New World').slice(0, 32),
     seed: hashSeed(seed),
     mode: mode === 'survival' ? 'survival' : 'creative',
+    deathPenalty: deathPenalty === 'nomercy' ? 'nomercy' : 'peaceful',
     createdAt: Date.now(),
     lastPlayed: Date.now(),
   };
