@@ -116,6 +116,9 @@ export const MILESTONES = [
   { id: 'desert_trekker', track: 'exploration', title: 'Desert Trekker',
     desc: 'Discover a desert.', type: 'flag', event: 'biome_discovered',
     when: (d) => d.biome === 'desert' },
+  { id: 'gate_found', track: 'exploration', title: 'The Ruined Gate',
+    desc: 'Find the ruined gate hidden in the wilds.', type: 'flag',
+    event: 'site_discovered' },
 
   // --- 👹 The Final Boss (last track — completed in M5) -----------------------
   { id: 'boss_summon', track: 'boss', title: 'The Summoning',

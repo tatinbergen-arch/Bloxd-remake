@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AIR, GRASS, DIRT, STONE, SAND, WATER, WOOD, LEAVES, TALL_GRASS, FLOWER_RED, FLOWER_YELLOW, TORCH, BEDROCK, COAL_ORE, IRON_ORE, GOLD_ORE, getBlock, isTransparent, isSolid, getLightEmission } from './blocks.js';
+import { AIR, GRASS, DIRT, STONE, SAND, WATER, WOOD, LEAVES, TALL_GRASS, FLOWER_RED, FLOWER_YELLOW, TORCH, BEDROCK, COAL_ORE, IRON_ORE, GOLD_ORE, RUNE_STONE, getBlock, isTransparent, isSolid, getLightEmission } from './blocks.js';
 import { ATLAS_COLS, ATLAS_ROWS } from './textures.js';
 
 export const CHUNK_SIZE = 16;
@@ -39,6 +39,7 @@ const PLANT_SALT = 4242;
 const BIOME_SALT = 9111;
 const CAVE_SALT = 5151;
 const ORE_SALT = 3131;
+const GATE_SALT = 6060;
 
 // Generation version — bump when the generator changes so old saves /
 // server-side edit histories are not replayed onto incompatible terrain.
@@ -197,6 +198,42 @@ export function plantAt(x, z, seed) {
   if (r < 0.095) return FLOWER_RED;
   if (r < 0.11) return FLOWER_YELLOW;
   return AIR;
+}
+
+// ---------------------------------------------------------------------------
+// The Ruined Gate (Piece M5a) — the final-boss site.
+//
+// A deterministic structure location: one fixed angle from the seed, spiralling
+// outward until dry, non-desert land is found 88-152 blocks from spawn. The
+// spot is snapped INSIDE a chunk (offset 3..12) so the whole 7x7 footprint
+// lives in one chunk and can be stamped in a single decorateChunk pass.
+//
+// The gate is generation-only decoration (like trees): it is NOT recorded in
+// world.mods, regenerates identically from the seed, and player edits on top
+// of it still win (mods replay after decoration). WORLD_GEN does not need a
+// bump — the terrain itself is unchanged.
+// ---------------------------------------------------------------------------
+export function gateSite(seed) {
+  const ang = hash2(3, 7, seed + GATE_SALT) * Math.PI * 2;
+  for (let d = 88; d <= 152; d += 4) {
+    const rx = Math.round(Math.cos(ang) * d);
+    const rz = Math.round(Math.sin(ang) * d);
+    const ccx = Math.floor(rx / CHUNK_SIZE), ccz = Math.floor(rz / CHUNK_SIZE);
+    // Deterministic in-chunk offset keeping the ±3 footprint inside the chunk.
+    const ox = 3 + Math.floor(hash2(ccx * 13 + 5, ccz * 17 + 3, seed + GATE_SALT + 1) * 10);
+    const oz = 3 + Math.floor(hash2(ccx * 19 + 7, ccz * 23 + 11, seed + GATE_SALT + 2) * 10);
+    const x = ccx * CHUNK_SIZE + ox;
+    const z = ccz * CHUNK_SIZE + oz;
+    const h = terrainHeight(x, z, seed);
+    // Dry land above the water table, and not desert (avoids sand-physics
+    // interactions with the platform clearing).
+    if (h >= WATER_LEVEL + 1 && biomeAt(x, z, seed) !== BIOME_DESERT) {
+      return { x, z, baseY: h };
+    }
+  }
+  // Fallback (effectively unreachable): fixed spot, forced above water.
+  const fx = 96, fz = 96;
+  return { x: fx, z: fz, baseY: Math.max(terrainHeight(fx, fz, seed), WATER_LEVEL + 1) };
 }
 
 // ---------------------------------------------------------------------------
@@ -683,6 +720,49 @@ export class World {
     }
   }
 
+  // Stamp The Ruined Gate (Piece M5a) — the final-boss site. A 7x7 stone
+  // platform with four corner pillars (two tall, two broken — "ruined"), a
+  // central rune-stone summoning altar, and rune caps on the two tall pillars.
+  // The site is chunk-snapped (see gateSite), so the whole structure fits this
+  // chunk. Generation-only: blocks are written with record=false (not mods).
+  stampGate(site) {
+    const { x: cx, z: cz, baseY } = site;
+    // 1. Clear the airspace above the platform (trees, leaves, plants).
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let y = baseY; y < WORLD_HEIGHT; y++) {
+          this.setBlock(cx + dx, y, cz + dz, AIR);
+        }
+      }
+    }
+    // 2. Platform floor + foundation fill down to the natural terrain.
+    //    Floor at baseY-1 → the walkable surface is baseY.
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        const x = cx + dx, z = cz + dz;
+        this.setBlock(x, baseY - 1, z, STONE);
+        const h = terrainHeight(x, z, this.seed);
+        for (let y = h + 1; y <= baseY - 2; y++) {
+          this.setBlock(x, y, z, STONE); // foundation under low columns
+        }
+      }
+    }
+    // 3. Corner pillars — two tall (4, 3 blocks), two broken (2): ruined look.
+    const heights = [4, 2, 3, 2];
+    const corners = [[3, 3], [3, -3], [-3, 3], [-3, -3]];
+    for (let i = 0; i < 4; i++) {
+      const [dx, dz] = corners[i];
+      for (let y = baseY; y < baseY + heights[i]; y++) {
+        this.setBlock(cx + dx, y, cz + dz, STONE);
+      }
+    }
+    // 4. Rune stones: the central summoning altar + caps on the two tall
+    //    pillars (unbreakable, light 8 — the gate reads from a distance).
+    this.setBlock(cx, baseY, cz, RUNE_STONE);
+    this.setBlock(cx + 3, baseY + 4, cz + 3, RUNE_STONE); // cap: tall pillar
+    this.setBlock(cx - 3, baseY + 3, cz + 3, RUNE_STONE); // cap: mid pillar
+  }
+
   // Generate a square of chunks around the origin (initial world load).
   // Each chunk goes through the full ensureChunk pipeline (terrain + trees
   // + mods), so no separate decoration pass is needed.
@@ -721,6 +801,13 @@ export class World {
         if (!this._chunkAt(x, z)) continue;
         this.stampTree(x, z, height, { fillOnly: true, onlyChunk: chunk });
       }
+    }
+    // Piece M5a: The Ruined Gate — stamp it when (and only when) the chunk
+    // containing the site is generated. The site is chunk-snapped, so the
+    // whole 7x7 footprint lives inside this chunk.
+    const site = gateSite(this.seed);
+    if (site.x >= minX && site.x <= maxX && site.z >= minZ && site.z <= maxZ) {
+      this.stampGate(site);
     }
   }
 

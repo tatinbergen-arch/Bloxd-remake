@@ -29,6 +29,7 @@ export const TILES = {
   gold_ore: 18,
   chest_side: 19,
   chest_top: 20,
+  rune_stone: 21,
 };
 
 export const ATLAS_COLS = 8;
@@ -425,6 +426,26 @@ export function createBlockTexture() {
     px(TILES.chest_top, 12, y, 140 + d, 140 + d, 146 + d);
   }
   speck(TILES.chest_top, [196, 156, 100], 5);        // sun-bleached grain
+
+  // Rune stone (Piece M5a): near-black obsidian base with a glowing violet
+  // rune etched into it — the stone of the Ruined Gate (the final-boss site).
+  fill(TILES.rune_stone, [42, 38, 54], 7);
+  patch(TILES.rune_stone, [34, 30, 44], 4, 3);       // darker facets
+  patch(TILES.rune_stone, [54, 48, 68], 3, 3);       // lighter worn facets
+  // The rune: a jagged angular glyph — vertical stem with angled branches.
+  const RUNE_PATH = [
+    [7, 2], [7, 3], [7, 4], [7, 5], [7, 6], [7, 7], [7, 8], [7, 9], [7, 10], [7, 11], [7, 12],
+    [6, 4], [5, 3], [4, 2],                            // upper-left branch
+    [8, 7], [9, 6], [10, 5],                           // mid-right branch
+    [6, 10], [5, 11], [4, 12],                         // lower-left flick
+    [8, 10], [9, 11],                                  // lower-right flick
+  ];
+  for (const [x, y] of RUNE_PATH) {
+    px(TILES.rune_stone, x, y, 172, 98, 224);          // glyph core
+    if (rnd() < 0.5) px(TILES.rune_stone, x + 1, y, 120, 66, 168); // glow bleed
+  }
+  speck(TILES.rune_stone, [204, 148, 255], 6);         // stray glow motes
+  speck(TILES.rune_stone, [26, 24, 34], 6);            // dark pits
 
   ctx.putImageData(img, 0, 0);
 

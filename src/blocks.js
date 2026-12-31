@@ -25,6 +25,11 @@ export const IRON_ORE = 16;
 export const GOLD_ORE = 17;
 export const CHEST = 18;
 
+// Rune stone (Piece M5a): the unbreakable, faintly glowing stone of the
+// Ruined Gate — the final-boss site. Generation-only: not placeable, cannot
+// be mined, emits light 8 so the gate is findable (and readable) at night.
+export const RUNE_STONE = 19;
+
 export const blocks = {
   [AIR]:    { id: AIR,    name: 'Air',    color: 0x000000, solid: false, transparent: true },
   [GRASS]:  { id: GRASS,  name: 'Grass',  color: 0x5cbf4a, solid: true,  transparent: false, hardness: 0.25, tiles: { top: TILES.grass_top, side: TILES.grass_side, bottom: TILES.dirt } },
@@ -54,6 +59,10 @@ export const blocks = {
   // contents; two side-by-side chests merge into a 54-slot double chest.
   // Breaking it drops the stored items into your inventory.
   [CHEST]:  { id: CHEST,  name: 'Chest',  color: 0x9a6f38, solid: true, transparent: false, hardness: 0.50, tiles: { top: TILES.chest_top, side: TILES.chest_side, bottom: TILES.chest_side } },
+  // Rune stone (Piece M5a): generation-only boss-site stone. Unbreakable (like
+  // bedrock) and emits light 8 — the Ruined Gate's summoning stone. Right-click
+  // it to summon the final boss (M5b). Not in placeableBlocks.
+  [RUNE_STONE]: { id: RUNE_STONE, name: 'Rune Stone', color: 0x6a4a8a, solid: true, transparent: false, unbreakable: true, light: 8, tiles: TILES.rune_stone },
 };
 
 // Blocks the player can place (hotbar order).

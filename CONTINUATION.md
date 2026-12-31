@@ -31,9 +31,9 @@ exact next task.
 > event types browser-verified — `a44fba1`), M4c `G`-key goals panel +
 > completion toasts (`15e5ca6`), M4d boss-track teaser polish (`a6cb5a5`) —
 > all DONE and pushed. **The game is NOT finished — keep building; next task:
-> M5 (final boss = win condition) per the M-track plan in section 4.** M5 is a
-> MAJOR feature — consult the user on its design (boss look/attacks, summon
-> mechanic, win screen) before building.
+> M5 (final boss = win condition) per the M-track plan in section 4.** M5
+> design was consulted with the user (Dec 31) and is FULLY RESOLVED — see the
+> M5 section in section 4. M5a (Ruined Gate site) is DONE + browser-verified.
 
 ---
 
@@ -899,12 +899,42 @@ settings) sit between.
     **M4d** final-boss track stub. **DONE + pushed (`a6cb5a5`)**: `teaser`
     flag on the boss track → "🔒 Future update" banner on its header.
     **M4 is COMPLETE — next is M5.**
-- **M5 — final boss = win condition** — **NEXT TASK (Phase 3; Krag drops feed
-  the boss summon).** M4's final-boss track (👹, teaser in the goals panel) is
-  completed here: beating the boss = winning the game. **This is a MAJOR
-  feature — consult the user on the design before building**: the boss's
-  original procedural look + attacks, the summon mechanic (how Krag drops feed
-  it), arena/scale, and the win screen. Do NOT invent these unilaterally.
+- **M5 — final boss = win condition** — **IN PROGRESS (Phase 3)**. M4's
+  final-boss track (👹, teaser in the goals panel) is completed here: beating
+  the boss = winning the game. **Design FULLY RESOLVED by the user (Dec 31):**
+  - **Boss**: giant multi-phase construct, ORIGINAL procedural voxel design
+    (no bloxd assets). 2–3 phases: melee swipes + knockback → at low HP spawns
+    minor Krags + fires projectiles → enrage. Health bar on screen.
+  - **Win behavior**: victory screen showing run stats (days survived, kills,
+    blocks placed) → world stays playable as post-victory sandbox, AND the
+    boss can be re-summoned for loot/challenge after the first win; victory
+    screen only on the FIRST kill.
+  - **Location/summon**: discoverable site in the CURRENT world (ruined
+    portal/altar found by exploring) — NO Krag-drop crafting requirement.
+    Interact (RMB) with it to start the fight; re-summon = return + re-trigger.
+    (The broader multi-dimension unlock vision is DEFERRED — the M5 boss site
+    can later become "the entrance to a dimension" so no work is wasted.)
+  - **Piece breakdown**: **M5a** Ruined Gate site generation (DONE — below);
+    **M5b** summon interaction (RMB on rune → boss rises, `boss_summoned`,
+    teaser flags removed); **M5c** boss entity + multi-phase combat + health
+    bar (`src/boss.js`); **M5d** defeat → victory screen + run stats +
+    `boss_defeated`/`boss_slayer` + per-world completed flag + re-summon loot;
+    **M5e** polish (summon sequence, death effects).
+  - **M5a DONE + browser-verified**: `RUNE_STONE` block (id 19, unbreakable,
+    light 8, procedural violet-rune texture, tile 21 — NOT placeable);
+    `gateSite(seed)` in world.js — deterministic site 88–152 blocks from
+    spawn (fixed angle from seed, spiral outward until dry non-desert land,
+    chunk-snapped offset 3..12 so the 7×7 footprint fits one chunk);
+    `stampGate` in `decorateChunk` — 7×7 stone platform, 4 corner pillars
+    (heights 4/2/3/2 = two tall + two broken, "ruined"), rune caps on the two
+    tall pillars, central rune altar; generation-only (record=false, not mods,
+    no WORLD_GEN bump). New exploration milestone `gate_found` ("The Ruined
+    Gate", event `site_discovered`) fired by a 2 s-throttled proximity check
+    (< 30 blocks) in main.js. Verified: structure blocks correct, light
+    emission works, milestone + track-colored toast fire, panel shows 24
+    milestones with ✓ state, zero console errors. NOTE: the pagehide autosave
+    (`doSave(false)` on `pagehide`) overwrites manual localStorage edits —
+    test goal state via the in-memory tracker (`__game.goals.done.delete`).
 
 **Open decision points — RESOLVED (Dec 30):**
 - Creative mode: user chose the **unified 9-slot hotbar** (same as survival;
@@ -1169,8 +1199,8 @@ The assistant verifies programmatically in the **in-app browser** via
   Peaceful world-creation settings + dropped-item system (`src/drops.js`,
   save v3 `drops` pack, scatter-on-death, pickup, 300 s despawn). Full
   breakdown in section 4.
-  Remaining M-track: **M5 final boss** (next; major feature — consult user on
-  design).
+  Remaining M-track: **M5 final boss** (in progress — design resolved Dec 31,
+  M5a Ruined Gate site DONE; next M5b summon interaction).
 - ~~**M4 goals/milestones**~~ — **COMPLETE (M4a `2aa5851` + M4b `a44fba1` +
   M4c `15e5ca6` + M4d `a6cb5a5`)**: multiple tracks (combat / mining /
   building / exploration / final-boss-last), optional flavor, progress + toast

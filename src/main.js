@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { World, CHUNK_SIZE, WORLD_HEIGHT, buildChunkGeometry, biomeAt, BIOME_PLAINS, BIOME_FOREST, BIOME_DESERT } from './world.js';
+import { World, CHUNK_SIZE, WORLD_HEIGHT, buildChunkGeometry, biomeAt, BIOME_PLAINS, BIOME_FOREST, BIOME_DESERT, gateSite } from './world.js';
 import { Player } from './player.js';
 import { raycastVoxel, BlockHighlight } from './raycast.js';
 import { CrackOverlay, ParticleBurst } from './effects.js';
@@ -315,6 +315,7 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   get mobs() { return mobManager; },
   get drops() { return drops; }, // Piece M3 test hook: dropped-item manager
   get goals() { return goals; }, // Piece M4 test hook: goal tracker (data layer)
+  get gateSite() { return gateSite(world.seed); }, // Piece M5a test hook: boss-site location
   get goalsOpen() { return goalsOpen; }, // Piece M4c test hook: goals panel state
   openGoals: () => openGoals(), // Piece M4c test hook
   closeGoals: () => closeGoals(), // Piece M4c test hook
@@ -1051,6 +1052,8 @@ const BIOME_NAMES = { [BIOME_PLAINS]: 'plains', [BIOME_FOREST]: 'forest', [BIOME
 let biomeCheckT = 0;
 let lastBiome = -1;
 let nightActive = false;
+// M5a: The Ruined Gate — discovery check timer (same 2 s throttle as biomes).
+let siteCheckT = 0;
 
 // --- Hostile mobs (Piece M1): the Krag ---------------------------------------
 // Creative worlds are peaceful: no Krags spawn at all.
@@ -2787,6 +2790,15 @@ function animate() {
         lastBiome = b;
         goals.record('biome_discovered', { biome: BIOME_NAMES[b] });
       }
+    }
+    // M5a: The Ruined Gate — discovery fires once the player comes within 30
+    // blocks of the gate site (flag milestone; the tracker dedupes repeats).
+    siteCheckT -= dt;
+    if (siteCheckT <= 0) {
+      siteCheckT = 2;
+      const site = gateSite(world.seed);
+      const gd = Math.hypot(player.position.x - site.x, player.position.z - site.z);
+      if (gd < 30) goals.record('site_discovered', {});
     }
     // M4b: night-survival goal (see the state-var comment above).
     if (lastDaylight < 0.25) nightActive = true;
