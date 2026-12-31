@@ -849,9 +849,34 @@ settings) sit between.
     they persist with the save (unlike mobs, which are transient). A partially
     placed stack keeps its remainder in the drop — same `addDesc` code path as
     the full-inventory case, just with `0 < taken < count`.
-- **M4 — goals / milestones** — planned (Phase 2 of the game-goal arc).
+- **M4 — goals / milestones** — **SPEC APPROVED (Dec 31), building next**.
+  Multiple parallel tracks (dimensions); goals are **optional flavor** — they
+  never gate anything; the **last track is the final boss** (beating it = the
+  win, completed in M5). User decisions (Dec 31): **(1)** milestones give
+  **progress + a toast popup only** — NO item/title/badge rewards; **(2)** a
+  **`G` key** opens a browsable goals panel; **(3)** progress persists
+  **per-world** (a new world starts with zero progress).
+  - **Tracks & milestones** (progress tracked automatically from existing game
+    events; exact milestone list is tunable data):
+    - ⚔️ **Combat** (`mob_kill` events) — first kill · slay Blops · slay Krags
+      (5, 25) · …
+    - ⛏️ **Mining & progression** (`ore_mined` / `item_crafted`) — first ore ·
+      first iron · first gold · craft an iron pickaxe · …
+    - 🏗️ **Building** (`block_placed`) — place 1 / 100 / 1,000 / 10,000 blocks.
+    - 🧭 **Exploration** (`biome_discovered`) — discover forest / desert.
+      **Depth/cave milestones DEFERRED** — user: "the world depth isn't good
+      yet"; world-depth improvement is its own future task (see backlog).
+    - 👹 **Final boss** *(last track)* — stub in M4 (shows locked/teaser),
+      completed in M5 (summon via Krag drops → defeat = victory).
+  - **Piece breakdown (small, testable):** **M4a** data layer — `src/goals.js`
+    (track defs + milestone catalog + `GoalTracker` with `record(event, data)`,
+    `serialize`/`deserialize`) + optional `goals` pack in save v3 (per-world,
+    same additive pattern as `chests`/`drops`) + `__game.goals` hook. **M4b**
+    event wiring — hook `record()` into mob-death / ore-mine / craft /
+    block-place / biome-discover in main.js. **M4c** UI — `G`-key goals panel
+    + completion toast popups. **M4d** final-boss track stub.
 - **M5 — final boss = win condition** — planned (Phase 3; Krag drops feed the
-  boss summon).
+  boss summon). M4's final-boss track is completed here.
 
 **Open decision points — RESOLVED (Dec 30):**
 - Creative mode: user chose the **unified 9-slot hotbar** (same as survival;
@@ -1116,7 +1141,18 @@ The assistant verifies programmatically in the **in-app browser** via
   Peaceful world-creation settings + dropped-item system (`src/drops.js`,
   save v3 `drops` pack, scatter-on-death, pickup, 300 s despawn). Full
   breakdown in section 4.
-  Remaining M-track: M4 goals/milestones, M5 final boss.
+  Remaining M-track: M4 goals/milestones (SPEC APPROVED, building next),
+  M5 final boss.
+- **M4 goals/milestones — SPEC APPROVED (Dec 31), building next**: multiple
+  tracks (combat / mining / building / exploration / final-boss-last), optional
+  flavor, progress + toast popup only (no rewards), `G`-key panel, per-world
+  persistence. Full breakdown in section 4.
+- **FUTURE (user request Dec 31, deferred):**
+  - **Downloadable/desktop version** that connects to the server, Minecraft-
+    style ("lets first do the game goals" — do AFTER the M-track).
+  - **World-depth improvement** — user: "the world depth isn't good yet."
+    Caves/ore-depth/exploration content needs work before depth-based goals
+    (deferred out of M4's Exploration track) make sense.
 - ~~Chests & storage~~ - DONE (L-track: L1 `9415cb7` block + data layer,
   L2 `3fa7245` storage UI; single + double chests, save v3 `chests` pack)
 - ~~Tool tiers / mining progression~~ — DONE (Piece G)
