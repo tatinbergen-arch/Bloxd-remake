@@ -2,7 +2,8 @@
 
 Last updated: 2026-12-31 (M-track IN PROGRESS: M1 The Krag `a989c59` + M2
 weapons/damage table `38f5f81` + M3 death-penalty world settings `4c9f39d`
-— all verified + committed + pushed + live;
+— all verified + committed + pushed + live; M4a goals data layer `2aa5851` +
+M4b event wiring `a44fba1` — committed + pushed;
 L-track COMPLETE: L1 `9415cb7`, L2 `3fa7245`; K-track COMPLETE: K1 `421182c`,
 K3 `efa9589`, K2 `f02022d`, K4 `f2aefb2`; server.js security hardening
 `f1f2b18`; repo on GitHub, Render service live).
@@ -23,8 +24,11 @@ exact next task.
 > (dimmed in creative — creative is invulnerable); the world list shows the
 > setting for survival worlds. M1 (Krag) + M2 (weapons/damage table) are also
 > live. Everything else through **L2 + security** is DONE, VERIFIED, PUSHED
-> and LIVE. **The game is NOT finished — keep building; next task: M4
-> (goals/milestones) per the M-track plan in section 4.**
+> and LIVE. **M4 (goals/milestones) is IN PROGRESS**: M4a data layer
+> (`src/goals.js`, save v3 `goals` pack — commit `2aa5851`) and M4b event
+> wiring (all six event types browser-verified — commit `a44fba1`) are DONE
+> and pushed. **The game is NOT finished — keep building; next task: M4c
+> (`G`-key goals panel + completion toasts) per the M-track plan in section 4.**
 
 ---
 
@@ -849,7 +853,7 @@ settings) sit between.
     they persist with the save (unlike mobs, which are transient). A partially
     placed stack keeps its remainder in the drop — same `addDesc` code path as
     the full-inventory case, just with `0 < taken < count`.
-- **M4 — goals / milestones** — **SPEC APPROVED (Dec 31), building next**.
+- **M4 — goals / milestones** — **IN PROGRESS: M4a + M4b DONE, M4c next**.
   Multiple parallel tracks (dimensions); goals are **optional flavor** — they
   never gate anything; the **last track is the final boss** (beating it = the
   win, completed in M5). User decisions (Dec 31): **(1)** milestones give
@@ -871,10 +875,17 @@ settings) sit between.
   - **Piece breakdown (small, testable):** **M4a** data layer — `src/goals.js`
     (track defs + milestone catalog + `GoalTracker` with `record(event, data)`,
     `serialize`/`deserialize`) + optional `goals` pack in save v3 (per-world,
-    same additive pattern as `chests`/`drops`) + `__game.goals` hook. **M4b**
-    event wiring — hook `record()` into mob-death / ore-mine / craft /
-    block-place / biome-discover in main.js. **M4c** UI — `G`-key goals panel
-    + completion toast popups. **M4d** final-boss track stub.
+    same additive pattern as `chests`/`drops`) + `__game.goals` hook.
+    **DONE + pushed (`2aa5851`)**: 5 tracks, 23 milestones, `onComplete` hook
+    for toasts. **M4b** event wiring — hook `record()` into mob-death /
+    ore-mine / craft / block-place / biome-discover in main.js. **DONE +
+    pushed (`a44fba1`)**, all six event types browser-verified: `mob_kill`
+    (weapon-tagged via `heldWeaponName()`), `ore_mined` (coal/iron/gold at
+    break completion), `item_crafted` (recipe output desc), `block_placed`
+    (`{id, y}`), `biome_discovered` (2 s throttle, fires on change — spawn
+    biome auto-detected), `night_survived` (daylight latch < 0.25 / > 0.75,
+    reset on death). **M4c** UI — `G`-key goals panel + completion toast
+    popups. **M4d** final-boss track stub.
 - **M5 — final boss = win condition** — planned (Phase 3; Krag drops feed the
   boss summon). M4's final-boss track is completed here.
 
@@ -1141,12 +1152,13 @@ The assistant verifies programmatically in the **in-app browser** via
   Peaceful world-creation settings + dropped-item system (`src/drops.js`,
   save v3 `drops` pack, scatter-on-death, pickup, 300 s despawn). Full
   breakdown in section 4.
-  Remaining M-track: M4 goals/milestones (SPEC APPROVED, building next),
+  Remaining M-track: M4 goals/milestones (M4a + M4b DONE, M4c next),
   M5 final boss.
-- **M4 goals/milestones — SPEC APPROVED (Dec 31), building next**: multiple
-  tracks (combat / mining / building / exploration / final-boss-last), optional
-  flavor, progress + toast popup only (no rewards), `G`-key panel, per-world
-  persistence. Full breakdown in section 4.
+- **M4 goals/milestones — IN PROGRESS (M4a `2aa5851` + M4b `a44fba1` DONE)**:
+  multiple tracks (combat / mining / building / exploration / final-boss-last),
+  optional flavor, progress + toast popup only (no rewards), `G`-key panel,
+  per-world persistence. All six event types wired + browser-verified.
+  Full breakdown in section 4.
 - **FUTURE (user request Dec 31, deferred):**
   - **Downloadable/desktop version** that connects to the server, Minecraft-
     style ("lets first do the game goals" — do AFTER the M-track).
