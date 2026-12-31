@@ -1,33 +1,29 @@
 ﻿# Continuation Notes — Bloxd Remake
 
-Last updated: 2026-12-30 (M-track IN PROGRESS: M1 The Krag hostile night mob
-`a989c59` — verified + committed + pushed + live; L-track COMPLETE: L1
-`9415cb7`, L2 `3fa7245`; K-track COMPLETE: K1 `421182c`, K3 `efa9589`, K2
-`f02022d`, K4 `f2aefb2`; server.js security hardening `f1f2b18`; repo on
-GitHub, Render service live).
+Last updated: 2026-12-31 (M-track IN PROGRESS: M1 The Krag `a989c59` + M2
+weapons/damage table `38f5f81` — both verified + committed + pushed + live;
+L-track COMPLETE: L1 `9415cb7`, L2 `3fa7245`; K-track COMPLETE: K1 `421182c`,
+K3 `efa9589`, K2 `f02022d`, K4 `f2aefb2`; server.js security hardening
+`f1f2b18`; repo on GitHub, Render service live).
 This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: M1 SHIPPED — THE KRAG IS LIVE. Code is committed, pushed,
-> and LIVE. **Hostile night mobs are here**: the Krag (original design —
-> hunched angular biped, charcoal jagged coat, pyramid spine/skull spikes,
-> long clawed arms, horns, pulsing amber glowing eyes) spawns on the night
-> surface (daylight < 0.3, never on torch-lit ground: block light ≥ 8 blocks
-> the spawn) and in unlit caves (getLight ≤ 1, any time of day). It pathfinds
-> to the player (aggro hysteresis: detect 20 / lose 30), charges at 2.6 m/s,
-> melee 3 damage (1.5 hearts) with 1.2 s cooldown + lunge-slam animation,
-> shoves the player back (decaying knockback channel in player.js), 0.6 s
-> i-frames so packs can't burst you down. 14 HP (7 bare-hand pokes), drops
-> **Krag Hide** (1–2, always) + **Krag Claw** (40%) — new materials in
-> items.js with procedural SVG icons, straight into inventory slots + toast.
-> Cap 4 Krags, 6 s spawn timer, despawn > 48. Creative = peaceful (no Krag
-> spawns at all: `mobManager.hostileMobs = gameMode === 'survival'`). Death
-> reason "You were torn apart by a Krag." Krag voice = sawtooth drone + noise
-> rasp (`kragVoice(pop)` in audio.js). Mobs are transient (NOT saved).
-> Everything else through **L2 + security** is DONE, VERIFIED, PUSHED and
-> LIVE. **The game is NOT finished — keep building; next task: M2 (weapons +
-> damage table) per the M-track plan in section 4.**
+> ## ✅ CURRENT STATE: M2 SHIPPED — WEAPONS + DAMAGE TABLE ARE LIVE. Code is
+> committed, pushed, and LIVE. **Melee combat now has a real damage table:**
+> swords (wood/stone/iron) are craftable weapons; every tool AND bare hands
+> deal damage when you poke a mob — **sword 4/5/6 · axe 4/5/6 · pickaxe 3/4/5 ·
+> shovel 2/3/4 · bare hands 1** (`TOOL_DAMAGE` + `HAND_DAMAGE` + `itemDamage()`
+> in items.js). The hardcoded 2-damage poke in main.js is gone — `heldItemDamage()`
+> reads the selected slot and feeds `mobManager.hurt`. A flat **0.45 s attack
+> cooldown** (`ATTACK_CD`) gates repeat pokes so spam-clicking can't out-damage
+> a timed swing. Swords are pure weapons: `type:'sword'` is never a mining
+> category, so `miningSpeed` with a sword is 1× (they can't mine ores). 3 shaped
+> sword recipes (2 material over 1 stick) in recipes.js; procedural rotated-blade
+> SVG icons. M1 (the Krag hostile night mob) is also live. Everything else
+> through **L2 + security** is DONE, VERIFIED, PUSHED and LIVE. **The game is
+> NOT finished — keep building; next task: M3 (death-penalty world settings:
+> No Mercy / Peaceful) per the M-track plan in section 4.**
 
 ---
 
@@ -532,8 +528,29 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
    - `8a433c5` — Piece J2 WIP (shadow maps + torch point lights).
    - `850d9a7` — docs (Piece J2 WIP state + resume checklist).
    - `5021652` — docs (README pointer updated to J2 resume state).
-     **(last PUSHED/LIVE commit — live site verified serving J2 code.)**
-   - Next commit will be the security-hardening docs entry (section 4.3).
+   - `04ae17a` — docs (record server.js security hardening proposal, section 4.3).
+   - `da81401` — docs (mark Piece J2 complete + verified, Dec 30).
+   - `fda3d09` — Piece J3: bloom post-processing (EffectComposer + UnrealBloomPass).
+   - `a5e5fb2` — docs (mark Piece J3 complete + verified, Dec 30).
+   - `f1f2b18` — Security: server.js hardening (allowlist + security headers).
+   - `fd01871` — docs (mark security hardening complete).
+   - `a66d4fc` — Piece J4: water depth tint + fresnel, wind sway on leaves.
+   - `58d205c` — docs (mark Piece J4 complete — realistic-lighting track J1–J4 done).
+   - `998c40c` — J4 follow-up: expose windTime getter on __game test hook.
+   - `2eab540` — docs (queue K-track — slot-based inventory, tools as real hotbar items).
+   - `421182c` — Piece K1: slot-based inventory + save v3 with v2 migration.
+   - `efa9589` — Piece K3: tools as real hotbar items + tool belt removed.
+   - `674dba6` — docs (K-track status — K1 + K3 done, K2 deferred, K4 later).
+   - `f02022d` — K2: full slot UI — drag & drop, right-click split, visible empty slots, armor row placeholder.
+   - `f2aefb2` — K4: armor system — 12 armor items (3 tiers × 4 pieces), typed equip slots, damage reduction, HUD armor badge.
+   - `a9c8d1c` — docs (CONTINUATION.md updated for K2+K4 complete).
+   - `9415cb7` — Piece L1: chest block + storage data layer (CHEST id 18, ChestStore 27 slots, double-chest pairing, save v3 chests pack).
+   - `3fa7245` — Piece L2: chest storage UI (RMB opens chest screen, single + double chest views, Esc/E close, persistence verified).
+   - `67b7525` — docs (CONTINUATION.md updated to post-L2 state, chests complete).
+   - `a989c59` — M1: The Krag — hostile night mob with melee combat, drops, and light-based spawning.
+   - `aa10d60` — docs (CONTINUATION.md updated for M1, The Krag).
+   - `38f5f81` — M2: weapons + damage table (TOOL_DAMAGE table, 3 sword recipes, 0.45 s attack cooldown).
+     **(last PUSHED/LIVE commit — live site verified serving M2 code.)**
 
 ---
 
@@ -725,6 +742,50 @@ settings) sit between.
     spawns gate on `daylight < 0.3` + block light < 8; cave spawns gate on
     `getLight <= 1` any time of day. Mobs are transient (NOT saved) — the
     dark repopulates as you play.
+- **M2 — weapons + damage table** — **DONE (commit `38f5f81`, verified +
+  pushed + live)**:
+  - **`src/items.js`**: 3 sword items (`wood_sword`/`stone_sword`/`iron_sword`,
+    `kind:'tool'`, `type:'sword'`, tiers 1–3, TIER_COLORS) + the settled damage
+    table — `TOOL_DAMAGE = { sword:[0,4,5,6], axe:[0,4,5,6], pickaxe:[0,3,4,5],
+    shovel:[0,2,3,4] }`, `HAND_DAMAGE = 1`, and `itemDamage(def)` (tools use the
+    table; materials/armor/null = bare hands). New `sword` branch in `toolSVG`
+    (upright blade + guard + grip + pommel, rotated 45° so the tip points
+    upper-right — Minecraft-style). `maxStack(sword)=1` (kind tool). Swords are
+    NOT in `BLOCK_TOOL_CATEGORY`, so they never mine.
+  - **`src/recipes.js`**: 3 shaped sword recipes — `['M','M','S']` (2 material
+    over 1 stick); wood=PLANKS, stone=STONE, iron=iron_ingot. 30 recipes now.
+  - **`src/main.js`**: `heldItemDamage()` reads the selected slot (empty/absent
+    slot or non-tool in survival = bare hands, same rule as `activeTool`);
+    the mousedown mob-poke now calls `mobManager.hurt(mob, heldItemDamage(), …)`
+    instead of the hardcoded `2`. Flat attack cooldown: `ATTACK_CD = 0.45`,
+    `attackCd` state — a poke sets `attackCd = ATTACK_CD` and only lands when
+    `attackCd <= 0`; decayed in animate()'s playing branch (`attackCd -= dt`).
+    `__game.heldDamage` test hook added. Import gains `itemDamage, HAND_DAMAGE`.
+  - **Verified in browser (Dec 31)**: damage table 14/14 (hands 1, sword 4/5/6,
+    axe 4/5/6, pickaxe 3/4/5, shovel 2/3/4 via `heldDamage`); recipes — all 3
+    sword recipes match (incl. offset-tolerant column shift), shovel layout does
+    NOT false-positive as a sword, empty grid → null; `itemDamage` (sword 4/6,
+    null/material 1); live combat — wooden sword dealt exactly 4 to a Krag
+    (14→10), a same-tick second poke was blocked by the cooldown, and after a
+    650 ms wait the next poke landed 4 again (10→6) proving cooldown expiry;
+    sword icons render (SVG w/ `rotate(45 8 8)`); `maxStack(sword)=1`; sword is
+    not a mining category + `miningSpeed(STONE)` = 1× with a sword vs 4× with a
+    stone pickaxe; end-to-end craft — the wooden-sword grid produced 1 Wooden
+    Sword in inventory. Console clean (only the 2 pre-existing 404s).
+  - **Design notes**: the cooldown is flat (not per-weapon attack speed) —
+    simplest correct gate; revisit if weapons ever get distinct swing rates.
+    `attackCd` is module state (not exposed) — test via the `heldDamage` hook +
+    observed HP deltas. Test artifacts (spawned Krags, forced swords in slots
+    0/9) were cleaned from the live world and saved before commit.
+- **M3 — death-penalty world settings** — **NEXT TASK (planned, Dec 31)**:
+  two world-creation settings — **No Mercy** (on death you drop EVERYTHING at
+  the death spot; items scatter and are recoverable if the player makes it
+  back) and **Peaceful** (keep everything). Toggle in the Create World panel +
+  a field on the world entry (`src/worlds.js` + `index.html`); the death path
+  (`health.onDeath` → scatter) reads it.
+- **M4 — goals / milestones** — planned (Phase 2 of the game-goal arc).
+- **M5 — final boss = win condition** — planned (Phase 3; Krag drops feed the
+  boss summon).
 
 **Open decision points — RESOLVED (Dec 30):**
 - Creative mode: user chose the **unified 9-slot hotbar** (same as survival;
@@ -982,8 +1043,11 @@ The assistant verifies programmatically in the **in-app browser** via
 - Hostile night mobs — **M1 DONE (The Krag, commit `a989c59`)**: night-surface
   + unlit-cave spawns, aggro hysteresis, melee 3 dmg + knockback + i-frames,
   drops Krag Hide/Claw, creative = peaceful. Full breakdown in section 4.
-  Remaining M-track: M2 weapons/damage table, M3 death-penalty world
-  settings (No Mercy / Peaceful), M4 goals/milestones, M5 final boss.
+- **M2 weapons/damage table — DONE (commit `38f5f81`)**: TOOL_DAMAGE table
+  (sword/axe 4/5/6, pickaxe 3/4/5, shovel 2/3/4, bare hands 1), 3 craftable
+  swords, 0.45 s attack cooldown. Full breakdown in section 4.
+  Remaining M-track: M3 death-penalty world settings (No Mercy / Peaceful),
+  M4 goals/milestones, M5 final boss.
 - ~~Chests & storage~~ - DONE (L-track: L1 `9415cb7` block + data layer,
   L2 `3fa7245` storage UI; single + double chests, save v3 `chests` pack)
 - ~~Tool tiers / mining progression~~ — DONE (Piece G)
