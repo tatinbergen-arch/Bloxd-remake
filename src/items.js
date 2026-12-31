@@ -1,10 +1,14 @@
 // Items: the non-block things — materials, tools and armor.
 //
 // Tools are the heart of the tool-tier system: each tool has a type
-// (pickaxe / axe / shovel) and a tier (wood → stone → iron). Mining with the
-// selected tool that matches a block's category is faster, and some ores can
-// only be mined with a tool of a sufficient tier. Tools are real hotbar items
-// (Piece K3) — no durability, permanent once crafted.
+// (pickaxe / axe / shovel / sword) and a tier (wood → stone → iron). Mining
+// with the selected tool that matches a block's category is faster, and some
+// ores can only be mined with a tool of a sufficient tier. Swords are pure
+// weapons — they hit hardest but never match a mining category. Tools are
+// real hotbar items (Piece K3) — no durability, permanent once crafted.
+//
+// Every tool also carries a per-hit damage value (Piece M2): the TOOL_DAMAGE
+// table below. Melee pokes on mobs use it (see main.js heldItemDamage).
 //
 // Armor (Piece K4) comes in the same three tiers × four pieces (helmet,
 // chestplate, leggings, boots). Equip pieces in the E-menu's armor slots to
@@ -20,6 +24,29 @@ export const TIERS = ['Hand', 'Wooden', 'Stone', 'Iron'];
 // Mining-speed multiplier when the selected tool's type matches the block's
 // category. Indexed by tier; bare hands are always 1.
 export const TIER_SPEED = [1, 2, 4, 8];
+
+// Per-hit damage by tool type and tier (Piece M2). Indexed by tier; index 0
+// is unused (tier 0 = bare hands, see HAND_DAMAGE). The settled table:
+//   sword 4/5/6 · axe 4/5/6 · pickaxe 3/4/5 · shovel 2/3/4 · hands 1.
+// Swords deal the most damage but are never a mining category, so they can
+// only be used to fight.
+export const TOOL_DAMAGE = {
+  sword:   [0, 4, 5, 6],
+  axe:     [0, 4, 5, 6],
+  pickaxe: [0, 3, 4, 5],
+  shovel:  [0, 2, 3, 4],
+};
+
+// Damage of a bare-handed poke (nothing held, or a non-tool held).
+export const HAND_DAMAGE = 1;
+
+// Damage per hit for an item definition: tools use TOOL_DAMAGE, anything
+// else (materials, armor, null/undefined) counts as bare hands.
+export function itemDamage(def) {
+  if (!def || def.kind !== 'tool') return HAND_DAMAGE;
+  const table = TOOL_DAMAGE[def.type];
+  return table ? table[def.tier] : HAND_DAMAGE;
+}
 
 // Tool-head colour per tier (hand grey, wood brown, stone grey, iron silver).
 export const TIER_COLORS = [0x9a9a9a, 0xb8945f, 0x8d8d8d, 0xd8d8e0];
@@ -43,6 +70,11 @@ export const ITEMS = {
   wood_shovel:   { key: 'wood_shovel',   name: 'Wooden Shovel',  kind: 'tool', type: 'shovel', tier: 1, color: TIER_COLORS[1] },
   stone_shovel:  { key: 'stone_shovel',  name: 'Stone Shovel',   kind: 'tool', type: 'shovel', tier: 2, color: TIER_COLORS[2] },
   iron_shovel:   { key: 'iron_shovel',   name: 'Iron Shovel',    kind: 'tool', type: 'shovel', tier: 3, color: TIER_COLORS[3] },
+  // Swords (Piece M2): pure weapons — highest melee damage, never a mining
+  // category (BLOCK_TOOL_CATEGORY has no 'sword' entry).
+  wood_sword:    { key: 'wood_sword',    name: 'Wooden Sword',   kind: 'tool', type: 'sword', tier: 1, color: TIER_COLORS[1] },
+  stone_sword:   { key: 'stone_sword',   name: 'Stone Sword',    kind: 'tool', type: 'sword', tier: 2, color: TIER_COLORS[2] },
+  iron_sword:    { key: 'iron_sword',    name: 'Iron Sword',     kind: 'tool', type: 'sword', tier: 3, color: TIER_COLORS[3] },
 
   // --- Armor (Piece K4): helmet / chestplate / leggings / boots × 3 tiers ----
   // Armor points drive damage reduction (see Health.armorReduction): the
@@ -113,10 +145,19 @@ function toolSVG(type, head) {
     // Blade blob on the upper left + slanted handle.
     shape = `<path d="M3 3 Q9 0 12 4 Q13 7.5 8.5 8.5 L5 6.5 Z" fill="${head}"/>`
       + `<polygon points="6.2,6 8.2,5 11,14.5 9,15" fill="${HANDLE}"/>`;
-  } else { // shovel
+  } else if (type === 'shovel') {
     // Scoop on top + straight handle.
     shape = `<path d="M5.5 1 L10.5 1 L11.5 5 Q8 8.5 4.5 5 Z" fill="${head}"/>`
       + `<rect x="7" y="5" width="2" height="10" rx="0.6" fill="${HANDLE}"/>`;
+  } else { // sword
+    // Drawn upright (pointed tip up, guard, grip, pommel), then rotated 45°
+    // clockwise so the tip points to the upper right — Minecraft-style.
+    shape = `<g transform="rotate(45 8 8)">`
+      + `<polygon points="8,0.5 9.2,2.5 9.2,8.8 6.8,8.8 6.8,2.5" fill="${head}"/>`
+      + `<rect x="4.4" y="8.8" width="7.2" height="1.7" rx="0.85" fill="${HANDLE}"/>`
+      + `<rect x="7" y="10.5" width="2" height="3.2" rx="0.7" fill="#5a3d22"/>`
+      + `<rect x="6.5" y="13.7" width="3" height="1.8" rx="0.9" fill="${HANDLE}"/>`
+      + `</g>`;
   }
   return `<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${shape}</svg>`;
 }

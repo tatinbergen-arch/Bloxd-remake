@@ -21,7 +21,7 @@ import { Physics } from './physics.js';
 import { Inventory, isCollectible, descName, maxStack, sameDesc } from './inventory.js';
 import { ChestStore, resolveChestStores, makeChestView } from './chests.js';
 import { matchRecipe } from './recipes.js';
-import { getItem, TIERS, ITEMS, itemIconSVG, armorIconSVG, ARMOR_SLOT_TYPES, ARMOR_SLOT_NAMES, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED } from './items.js';
+import { getItem, TIERS, ITEMS, itemIconSVG, armorIconSVG, ARMOR_SLOT_TYPES, ARMOR_SLOT_NAMES, BLOCK_TOOL_CATEGORY, BLOCK_MIN_TIER, TIER_SPEED, itemDamage, HAND_DAMAGE } from './items.js';
 import { Health, MAX_HEALTH, MAX_BREATH } from './health.js';
 import { MobManager } from './mobs.js';
 import { KRAG_MELEE_DAMAGE } from './krags.js';
@@ -315,6 +315,7 @@ window.__game = { player, world, camera, scene, renderer, blockTexture, skySyste
   selectSlot,
   get selectedIndex() { return selectedIndex; },
   get activeTool() { return activeTool(); },
+  get heldDamage() { return heldItemDamage(); }, // Piece M2 test hook
   addItem: (key, n) => { inventory.itemAdd(key, n || 1); renderHotbar(); },
   removeItem: (key, n) => { inventory.itemRemove(key, n || 1); renderHotbar(); },
   // Crafting-grid test hooks (Piece G2): inspect/place/clear cells, craft.
@@ -491,6 +492,19 @@ function activeTool() {
   if (!def || def.kind !== 'tool') return null;
   if (gameMode === 'creative') return def;
   return s.count > 0 ? def : null;
+}
+
+// Damage the currently held item deals per hit (Piece M2 damage table):
+// sword 4/5/6 · axe 4/5/6 · pickaxe 3/4/5 · shovel 2/3/4 · bare hands 1.
+// An empty (or absent) slot in survival counts as bare hands — same rule
+// activeTool uses for mining.
+function heldItemDamage() {
+  const s = selectedSlot();
+  if (!s || s.desc.kind !== 'item') return HAND_DAMAGE;
+  const def = getItem(s.desc.key);
+  if (!def || def.kind !== 'tool') return HAND_DAMAGE;
+  if (gameMode !== 'creative' && s.count <= 0) return HAND_DAMAGE;
+  return itemDamage(def);
 }
 
 // ---------------------------------------------------------------------------
@@ -863,6 +877,12 @@ let lmbDown = false;
 let streakPending = false; // a block broke while LMB stayed held — pick up the
                            // next target as soon as the raycast refreshes
 
+// Attack cooldown (Piece M2): mob pokes are gated by a short timer so
+// spam-clicking can't out-damage a properly timed swing. Damage per hit
+// comes from the held item (heldItemDamage); the cooldown is flat.
+const ATTACK_CD = 0.45;
+let attackCd = 0;
+
 // Validate the current crosshair target and start breaking it. Shared by
 // fresh clicks (mousedown), crosshair sweeps onto a new block, and streak
 // continuation after a block breaks while LMB stays held.
@@ -1023,11 +1043,15 @@ canvas.addEventListener('mousedown', (e) => {
   if (state !== 'playing') return;
   if (e.button === 0) {
     // Poke a mob first if the crosshair is on one within reach — hitting
-    // a Blop never starts block breaking.
+    // a mob never starts block breaking. Damage comes from the held item
+    // (Piece M2 damage table); a short cooldown gates repeat pokes.
     camera.getWorldDirection(_dir);
     const mob = mobManager.attackRay(camera.position, _dir, 4);
     if (mob) {
-      mobManager.hurt(mob, 2, _dir.x, _dir.z);
+      if (attackCd <= 0) {
+        attackCd = ATTACK_CD;
+        mobManager.hurt(mob, heldItemDamage(), _dir.x, _dir.z);
+      }
       return;
     }
     lmbDown = true;
@@ -2429,6 +2453,7 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05); // clamp to avoid physics jumps
 
   if (state === 'playing') {
+    if (attackCd > 0) attackCd -= dt; // Piece M2: attack cooldown decay
     player.update(dt);
     updateTarget();
     updateBreaking(dt);

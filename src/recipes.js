@@ -40,6 +40,11 @@ export const RECIPES = [
   { name: 'Stone Shovel',  pattern: ['M', 'S', 'S'], key: { M: B(STONE),     S: I('stick') }, output: { ...I('stone_shovel'), count: 1 } },
   { name: 'Iron Shovel',   pattern: ['M', 'S', 'S'], key: { M: I('iron_ingot'), S: I('stick') }, output: { ...I('iron_shovel'), count: 1 } },
 
+  // --- Swords (Piece M2): 2 material stacked over 1 stick -------------------
+  { name: 'Wooden Sword', pattern: ['M', 'M', 'S'], key: { M: B(PLANKS),      S: I('stick') }, output: { ...I('wood_sword'), count: 1 } },
+  { name: 'Stone Sword',  pattern: ['M', 'M', 'S'], key: { M: B(STONE),       S: I('stick') }, output: { ...I('stone_sword'), count: 1 } },
+  { name: 'Iron Sword',   pattern: ['M', 'M', 'S'], key: { M: I('iron_ingot'), S: I('stick') }, output: { ...I('iron_sword'), count: 1 } },
+
   // --- Armor (Piece K4): Minecraft shapes, three tiers ----------------------
   // Helmets: 3 across the top + 2 ear flaps. Chestplates: shoulders + full body.
   // Leggings: waistband + two legs. Boots: two rows of one material each.
