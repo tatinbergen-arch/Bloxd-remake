@@ -1,7 +1,8 @@
 ﻿# Continuation Notes — Bloxd Remake
 
 Last updated: 2026-12-31 (M-track IN PROGRESS: M1 The Krag `a989c59` + M2
-weapons/damage table `38f5f81` — both verified + committed + pushed + live;
+weapons/damage table `38f5f81` + M3 death-penalty world settings `4c9f39d`
+— all verified + committed + pushed + live;
 L-track COMPLETE: L1 `9415cb7`, L2 `3fa7245`; K-track COMPLETE: K1 `421182c`,
 K3 `efa9589`, K2 `f02022d`, K4 `f2aefb2`; server.js security hardening
 `f1f2b18`; repo on GitHub, Render service live).
@@ -9,21 +10,21 @@ This file is the handoff for picking the project back up. Read it top to bottom
 before making changes — it contains the full state, the constraints, and the
 exact next task.
 
-> ## ✅ CURRENT STATE: M2 SHIPPED — WEAPONS + DAMAGE TABLE ARE LIVE. Code is
-> committed, pushed, and LIVE. **Melee combat now has a real damage table:**
-> swords (wood/stone/iron) are craftable weapons; every tool AND bare hands
-> deal damage when you poke a mob — **sword 4/5/6 · axe 4/5/6 · pickaxe 3/4/5 ·
-> shovel 2/3/4 · bare hands 1** (`TOOL_DAMAGE` + `HAND_DAMAGE` + `itemDamage()`
-> in items.js). The hardcoded 2-damage poke in main.js is gone — `heldItemDamage()`
-> reads the selected slot and feeds `mobManager.hurt`. A flat **0.45 s attack
-> cooldown** (`ATTACK_CD`) gates repeat pokes so spam-clicking can't out-damage
-> a timed swing. Swords are pure weapons: `type:'sword'` is never a mining
-> category, so `miningSpeed` with a sword is 1× (they can't mine ores). 3 shaped
-> sword recipes (2 material over 1 stick) in recipes.js; procedural rotated-blade
-> SVG icons. M1 (the Krag hostile night mob) is also live. Everything else
-> through **L2 + security** is DONE, VERIFIED, PUSHED and LIVE. **The game is
-> NOT finished — keep building; next task: M3 (death-penalty world settings:
-> No Mercy / Peaceful) per the M-track plan in section 4.**
+> ## ✅ CURRENT STATE: M3 SHIPPED — DEATH PENALTIES + DROPPED ITEMS ARE LIVE.
+> Code is committed, pushed, and LIVE. **Survival worlds now have a death
+> penalty chosen at creation: No Mercy or Peaceful.** In a **No Mercy** world,
+> dying scatters EVERYTHING you carried (36 slots + 4 armor) at the spot you
+> fell as recoverable billboarded item drops — new `src/drops.js` (pop +
+> gravity + ground-snap physics gated on chunk-loaded state, bob, 300 s
+> despawn, cap 48, pickup within 1.4 blocks via `inventory.addDesc` with
+> partial-fit remainder). Drops persist with the save (optional v3 `drops`
+> pack — mid-flight velocities included, so a reload lands them correctly).
+> **Peaceful** keeps everything. The Create World panel gains the picker
+> (dimmed in creative — creative is invulnerable); the world list shows the
+> setting for survival worlds. M1 (Krag) + M2 (weapons/damage table) are also
+> live. Everything else through **L2 + security** is DONE, VERIFIED, PUSHED
+> and LIVE. **The game is NOT finished — keep building; next task: M4
+> (goals/milestones) per the M-track plan in section 4.**
 
 ---
 
@@ -476,10 +477,11 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
   gold ore at tier 3 (survival only).
 - Hotbar: 16 slots. Creative = full placeable palette (∞ badges). Survival =
   dynamic — only owned blocks, in inventory slot order (Piece F).
-- Current world state (Dec 29): only world id 2 "Test World" (seed 645995315,
-  survival) remains — Shared World (id 1) and Temp World (id 3) were deleted
-  during Piece B testing. Test inventory in it: Grass 101, Stone 23, Wood 6,
-  Torch 4, Planks 4 (left over from Piece E verification).
+- Current world state (Dec 31): only world id 2 "Test World" (seed 645995315,
+  survival, deathPenalty peaceful) remains — Shared World (id 1) and Temp
+  World (id 3) were deleted during Piece B testing. Inventory in it: Grass
+  64 + 38, Planks 2, Wood 7, Tall Grass 3, Leaves 37, Sticks 2, Stone
+  Pickaxe 1 (restored after M3 verification).
 - localStorage keys: `bloxd-remake-worlds-v1`, `bloxd-remake-world-save-<id>`,
   `bloxd-remake-save-v1` (legacy backup), `bloxd-remake-settings-v1`,
   `bloxd-remake-name-v1`, `bloxd-remake-pending-multiplayer`.
@@ -490,7 +492,7 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
 - `inventoryOpen` flag (E overlay replaces pause menu while open)
 - Esc closes inventory/settings/help/create first, then pauses.
 - Debug handle: `window.__game` exposes state, world, player, network,
-  diorama, mobs, health, inventory getters + `activeWorld`, `gameMode`,
+  diorama, mobs, drops, health, inventory getters + `activeWorld`, `gameMode`,
   `worldsIndex` getters + test hooks (`place`, `save`, `selectSlot`, etc.).
   NOTE: `g.place({x,y,z,face})` needs `face` as a VECTOR `{x,y,z}` (not array);
   it places at `target + face`. `g.displayName` is a FUNCTION (id => name).
@@ -550,7 +552,8 @@ Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList 'C:\Use
    - `a989c59` — M1: The Krag — hostile night mob with melee combat, drops, and light-based spawning.
    - `aa10d60` — docs (CONTINUATION.md updated for M1, The Krag).
    - `38f5f81` — M2: weapons + damage table (TOOL_DAMAGE table, 3 sword recipes, 0.45 s attack cooldown).
-     **(last PUSHED/LIVE commit — live site verified serving M2 code.)**
+   - `4c9f39d` — M3: death-penalty world settings (No Mercy / Peaceful) + dropped items (`src/drops.js`, save v3 `drops` pack).
+     **(last PUSHED/LIVE commit — Render auto-redeploy triggered.)**
 
 ---
 
@@ -777,12 +780,66 @@ settings) sit between.
     `attackCd` is module state (not exposed) — test via the `heldDamage` hook +
     observed HP deltas. Test artifacts (spawned Krags, forced swords in slots
     0/9) were cleaned from the live world and saved before commit.
-- **M3 — death-penalty world settings** — **NEXT TASK (planned, Dec 31)**:
-  two world-creation settings — **No Mercy** (on death you drop EVERYTHING at
-  the death spot; items scatter and are recoverable if the player makes it
-  back) and **Peaceful** (keep everything). Toggle in the Create World panel +
-  a field on the world entry (`src/worlds.js` + `index.html`); the death path
-  (`health.onDeath` → scatter) reads it.
+- **M3 — death-penalty world settings** — **DONE (commit `4c9f39d`, verified +
+  pushed + live)**: two world-creation settings — **No Mercy** (on death you
+  drop EVERYTHING at the death spot; items scatter and are recoverable if the
+  player makes it back) and **Peaceful** (keep everything).
+  - **`src/drops.js` (NEW)**: `DropManager` + `DroppedItem`. Constants:
+    DROP_LIFETIME 300 s, DROP_CAP 48 (oldest despawns first), PICKUP_RADIUS
+    1.4, PICKUP_DELAY 0.6 s. Physics: pop velocity on spawn (random ±1.2
+    horizontal, 2.2–3.8 up), gravity 18 m/s², horizontal drag, one-axis-at-a-
+    time wall sliding, ground snap via `isSolid(world.getBlock(...))`, ceiling
+    stop; settled drops bob (sin, amp 0.045). **Physics is gated on chunk-
+    loaded state** (`world.chunks.has(world.key(cx,cz))`) — `getBlock` returns
+    AIR for unloaded chunks and an ungated drop would fall through the world;
+    ageing still runs so distant drops despawn. Below y −16 = lost.
+    Pickup: within 1.4 blocks of the player after the 0.6 s delay →
+    `inventory.addDesc(desc, count)`; partial fits keep the remainder in the
+    drop (`onPickedUp(drop, taken)` → toast + re-render). Icons are
+    procedural: blocks get a small isometric cube drawn from the block's
+    `color` (3-face shading); items get their `itemIconSVG` rasterised onto a
+    64px canvas (placeholder until the SVG loads).
+  - **`src/worlds.js`**: `deathPenalty` field ('nomercy'|'peaceful') on world
+    entries; missing/invalid = 'peaceful' (implicit migration for pre-M3
+    worlds). `createWorldEntry` accepts it; default entries carry 'peaceful'.
+  - **`index.html` + `styles.css`**: penalty picker in the Create World panel
+    (reuses `.mode-row`/`.mode-btn` + new `.penalty-row.disabled` dimming +
+    `.penalty-hint`); dimmed + disabled while Creative is selected (creative
+    is invulnerable — the penalty would be a no-op); hint text swaps with the
+    mode.
+  - **`src/save.js`**: optional `drops` pack in save v3 (same additive pattern
+    as `chests`, no version bump) — `[x, y, z, vx, vy, vz, settled, desc,
+    count]` per drop, so a drop caught mid-flight lands correctly after a
+    reload. `saveGame` gains a `dropsManager` param.
+  - **`src/main.js`**: `drops` DropManager created next to `chestStore`,
+    deserialized from the save; `drops.update(dt, player.position)` in the
+    playing branch AND `drops.update(dt, null)` in the dead branch (drops keep
+    settling + ageing while the death screen is up; pickup off). Death path
+    (`health.onDeath`): survival + `activeWorld.deathPenalty === 'nomercy'` →
+    `scatterInventoryAtDeath()` — returns the held stack, scatters all 36
+    slots + 4 armor slots at the death spot (p.y + 0.4), clears the
+    inventory, re-renders hotbar/inventory/armor badge, `doSave(false)`
+    immediately, and appends "Your belongings scattered where you fell." to
+    the death reason. World-list meta shows "· No Mercy" / "· Peaceful" for
+    survival worlds. `__game.drops` test hook.
+  - **Verified in browser (Dec 31)**: Create World panel — penalty row dims +
+    disables in creative, enables in survival, selection + hint text swap
+    correctly; No Mercy death — 8 stacks → 8 drops at the death spot,
+    inventory emptied, death reason appended, immediate save; persistence —
+    reload restored all 8 drops WITH mid-flight velocities, then physics
+    settled them (drop fell 32→30 onto ground top, `settled=true`); pickup —
+    player at the death spot recovered all 8 stacks exactly (addDesc merge +
+    split: a 60/64 slot took 4 of a 10-stack, remainder 6 went to the next
+    empty slot, drop consumed); full-inventory guard — 36/36 slots full →
+    drop untouched (taken=0, remainder stays); despawn — aged drop (299 s)
+    removed past 300 s; Peaceful death — inventory kept (36 slots), no scatter
+    message, no new drops; world restored (original inventory, drops cleared,
+    penalty peaceful, saved). Console clean (only the 2 pre-existing 404s).
+  - **Design notes**: the penalty is fixed at world creation (not changeable
+    later — revisit if users ask). Drops are the player's lost property, so
+    they persist with the save (unlike mobs, which are transient). A partially
+    placed stack keeps its remainder in the drop — same `addDesc` code path as
+    the full-inventory case, just with `0 < taken < count`.
 - **M4 — goals / milestones** — planned (Phase 2 of the game-goal arc).
 - **M5 — final boss = win condition** — planned (Phase 3; Krag drops feed the
   boss summon).
@@ -1046,8 +1103,11 @@ The assistant verifies programmatically in the **in-app browser** via
 - **M2 weapons/damage table — DONE (commit `38f5f81`)**: TOOL_DAMAGE table
   (sword/axe 4/5/6, pickaxe 3/4/5, shovel 2/3/4, bare hands 1), 3 craftable
   swords, 0.45 s attack cooldown. Full breakdown in section 4.
-  Remaining M-track: M3 death-penalty world settings (No Mercy / Peaceful),
-  M4 goals/milestones, M5 final boss.
+- **M3 death-penalty world settings — DONE (commit `4c9f39d`)**: No Mercy /
+  Peaceful world-creation settings + dropped-item system (`src/drops.js`,
+  save v3 `drops` pack, scatter-on-death, pickup, 300 s despawn). Full
+  breakdown in section 4.
+  Remaining M-track: M4 goals/milestones, M5 final boss.
 - ~~Chests & storage~~ - DONE (L-track: L1 `9415cb7` block + data layer,
   L2 `3fa7245` storage UI; single + double chests, save v3 `chests` pack)
 - ~~Tool tiers / mining progression~~ — DONE (Piece G)
@@ -1121,7 +1181,7 @@ src/effects.js      break cracks + particles
 src/settings.js     persisted settings (sensitivity, FOV, volume)
 src/worlds.js       world registry (multi-world, seeds, modes, migration)
 src/save.js         save serialization (per-world keys; slots + armor +
-                    optional chests packs, v3)
+                    optional chests + drops packs, v3)
 src/inventory.js    Inventory (slots: 36 = 9 hotbar + 27 main, armor: 4;
                      slot = null or {desc, count}) + isCollectible — K1
 src/chests.js       chest storage (ChestStore 27 slots per chest keyed
@@ -1135,6 +1195,8 @@ src/mobs.js         MobManager — passive Blop + hostile Krag (spawning,
                      aggro hysteresis, melee callbacks, drops) — Piece H / M1
 src/krags.js        The Krag — hostile night mob (hunched biped rig, jagged
                      coat, glowing eyes, hunt AI, melee) — M1
+src/drops.js        dropped items (No Mercy death penalty) — scatter physics
+                     (chunk-gated), pickup, 300 s despawn, save persistence — M3
 src/physics.js      falling sand + flowing water (+ registerChunkWater/forgetChunk)
 src/guns.js         ⚠ SHELVED/DORMANT — rifle system, not imported
 vendor/three/       Three.js r160 (local, no CDN)
